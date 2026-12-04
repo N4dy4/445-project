@@ -1,25 +1,41 @@
-# Salamander Recapture Matcher (no VIE, no date)
+# Salamander Recapture and Identity Matcher
 
-Decides whether a newly captured salamander is **new** or a **recapture**, and returns the **3 closest past animals** with a probability score for each. It never uses the VIE tag or the capture date as model inputs.
+This model separates two decisions:
+
+1. **Binary recapture:** Is the capture likely new or previously seen?
+2. **Pairwise identity:** Which past salamander profile is most likely the same individual?
+
+The final combined decision is evidence from both models. VIE is not used as a feature, and capture dates are not model inputs. Dates are used only to sort captures and create temporally valid training pairs.
 
 ## Architecture
 
-Two parts combined at prediction time:
-
-1. **Binary classifier** (`HistGradientBoostingClassifier`, wrapped in a scikit-learn `Pipeline`) predicts `P(recapture)`: 0 = new, 1 = recapture.
-2. **Nearest-neighbour matcher** ranks past animals by closeness on standardized measurements, with penalties for a different site or sex.
-
-Final score per candidate:
-
 ```
-P(this animal) = P(recapture) × similarity_i / Σ similarity
+new capture
+    |
+    +--> Binary HistGradientBoostingClassifier
+    |      └--> P(binary recapture)
+    |
+    +--> Pairwise identity classifier
+           └--> P(same animal) for each candidate
+
+Binary evidence OR strong pairwise evidence --> likely recapture/new
+Pairwise probabilities --> ranked top-k candidate animals
 ```
 
-```
-new capture ──► binary model ──► P(recapture) ──┐
-     │                                          ├─► P(recapture) × share ─► top 3
-     └──► distance to every past animal ──► similarity share ─┘
-```
+The pairwise and binary components have separate thresholds. Neither probability should be interpreted as a globally calibrated combined probability.
+
+## Workflow
+
+1. Read `SalamanderData2020-2025(Updated).csv`.
+2. Rebuild missing SVL values as `Total Length - Tail Length`.
+3. Derive morphometric features, including tail ratio and body condition.
+4. Split animals into group-held-out training and test sets.
+5. Tune the binary classifier across three random rounds.
+6. Build positive and negative capture pairs for the pairwise matcher.
+7. Select the pairwise model by out-of-fold AUC, PR-AUC, and macro F1.
+8. Validate identity ranking with earlier captures only.
+9. Refit the selected models on the available training data.
+10. Save the combined artifact and CSV evaluation report.
 
 ## Inputs
 
@@ -30,52 +46,122 @@ new capture ──► binary model ──► P(recapture) ──┐
 | `Weight` | both | |
 | `Tail Length` | both | |
 | `Total Length` | both | |
-| `SVL` | classifier | computed as `Total Length - Tail Length` |
+| `SVL` | both | computed as `Total Length - Tail Length` |
+| `Tail ratio` | both | `Tail Length / Total Length` |
+| `Body condition` | both | `Weight / SVL^3` |
 
 **Excluded on purpose:**
-- `VIE`, `Salamander ID` and `File Name` identify the animal.
-- `Notes` leaks the label (for example, it contains "Missing VIE").
-- `Year`, `Month` and `DayOfYear` are not used, so the model does not learn from capture date. The date is only used to pick each animal's latest record for the match history.
+- `VIE`, `Salamander ID`, and `File Name` are not model inputs.
+- `Notes` is excluded because it may leak identification information.
+- `Year`, `Month`, capture date, and day of year are not model inputs.
+- Capture date is used only for sorting, profile construction, and temporal pair validation.
 
 ## Training
 
 - Data: `data/SalamanderData2020-2025(Updated).csv`
-- Target: `Recap`
-- Split: 80/20 stratified, `random_state=42`
-- Classifier: `learning_rate=0.05`, `max_iter=400`, `max_leaf_nodes=15`, `l2_regularization=1.0`, `class_weight="balanced"`, early stopping
-- Matcher history: latest record per `Salamander ID`; `StandardScaler` on Weight, Tail Length, Total Length
-- Similarity: `exp(-distance / 2)`, where distance is Euclidean plus `site_pen` (1.0) and `sex_pen` (1.0)
+- Binary target: `Recap`
+- Split: three 80/20 salamander-group-held-out rounds
+- Binary candidate models: HistGradientBoosting, logistic regression, and Extra Trees
+- Pairwise target: `same animal = 1`, `different animal = 0`
+- Pairwise candidate models: logistic regression and HistGradientBoosting
+- Pair profile: median measurements, observed ranges, capture count, and growth trend
+- Evaluation: five-fold grouped out-of-fold predictions for model selection
 
 ## Outputs
 
-`find_matches(site, sex, weight, tail, total, k=3)` returns a DataFrame with `Rank`, `Salamander ID`, `Site`, `Sex`, measurements, `Date`, `Year` (display only), `Similarity` and `P(this animal)`. It also sets:
+`find_matches_combined(site, sex, weight, tail, total, k=3)` returns a ranked DataFrame with `Rank`, `Salamander ID`, `Site`, `Sex`, measurements, `Date`, `Year`, `Pair Probability`, and `P(this animal)`.
 
-- `attrs["p_recapture"]`: probability the animal was seen before
-- `attrs["verdict"]`: `likely recapture` (p ≥ 0.5) or `likely new animal`
+The result also sets:
+
+- `attrs["binary_probability"]`: binary recapture probability
+- `attrs["pair_probability"]`: strongest same-animal pair probability
+- `attrs["combined_score"]`: stronger of the binary and pairwise scores
+- `attrs["verdict"]`: combined recapture verdict
+- `attrs["best_candidate"]`: candidate with the strongest pair probability
 
 ## Metrics
 
-Reported on the held-out test split: accuracy, precision, recall, F1 and a confusion matrix. Fill in after running the notebook:
+### Binary recapture model
+
+Best round: Round 1.
 
 | Metric | Value |
 |---|---|
-| Accuracy | 0.6760 |
-| Precision |0.5984 |
-| Recall |0.6340 |
-| F1 | 0.6157 |
+| Test rows | 699 |
+| Test unique animals | 158 |
+| AUC | 0.761976 |
+| PR-AUC | 0.669487 |
+| Macro F1 | 0.682791 |
+| Accuracy | 0.706724 |
+| Recapture recall | 0.539286 |
+| Recapture precision | 0.665198 |
+| Threshold | 0.58 |
+| True new / TN | 343 |
+| False recapture / FP | 76 |
+| False new / FN | 129 |
+| True recapture / TP | 151 |
+
+Best binary model: `HistGradientBoostingClassifier` with `learning_rate=0.03`, `max_iter=500`, `max_depth=3`, `min_samples_leaf=20`, and `l2_regularization=10`.
+
+### Pairwise identity model
+
+The pairwise training set contains 3,348 rows: 372 same-animal pairs and 2,976 different-animal pairs. It contains 173 unique query animals.
+
+| Metric | Value |
+|---|---|
+| Selected model | HistGradientBoosting, depth 3 |
+| Pair AUC | 0.9219 |
+| Pair PR-AUC | 0.5791 |
+| Pair macro F1 | 0.7327 |
+| Pair threshold | 0.75 |
+
+These pairwise metrics indicate strong ranking information, but PR-AUC and macro F1 are more meaningful here than pair accuracy alone.
+
+### Interpretation
+
+The binary model is a moderate baseline. It has 70.67% test accuracy and 0.6695 test PR-AUC, but misses 129 recaptures.
+
+The pairwise model provides stronger same-versus-different pair discrimination with 0.9219 AUC. It should be reported as a paired candidate-evidence model, not as a replacement for the binary recapture model.
+
+The combined decision uses the binary model and the strongest pairwise candidate:
+
+```python
+binary_probability = binary_model.predict_proba(make_row(...))[0, 1]
+pair_probability = max(find_match_probabilities(query))
+
+verdict = (
+    "likely recapture"
+    if (
+        binary_probability >= binary_threshold
+        or pair_probability >= pair_threshold
+    )
+    else "likely new animal"
+)
+```
+
+This is an evidence-combination rule; the two model scores are not one calibrated probability.
 
 ## Files
 
-- `binary_plus_matcher.joblib`: dict with `model` (pipeline), `hist` (history table) and `scaler`
+- `binary_plus_combined_matcher.joblib`: binary model, pairwise model, profiles, feature lists, thresholds, and references
+- `pairwise_salamander_matcher.joblib`: pairwise model and pair features
+- `binary_evaluation.csv`: three-round binary evaluation
+- `binary_plus_combined_matcher.joblib` and `binary_evaluation.csv` are the primary project artifacts
 
 ```python
 import joblib
-bundle = joblib.load("binary_plus_matcher.joblib")
-model, hist, scaler = bundle["model"], bundle["hist"], bundle["scaler"]
+bundle = joblib.load("binary_plus_combined_matcher.joblib")
+
+binary_model = bundle["model"]
+pair_matcher = bundle["pair_matcher"]
+profiles = bundle["profiles"]
+binary_threshold = bundle["threshold"]
+pair_threshold = bundle["pair_threshold"]
 ```
 
 ## Limitations
 
-- Similarity share is not calibrated; use `Rank` for ordering and `P(recapture)` for the new-or-seen decision.
-- Scores shrink as the history grows because similarity is spread across more animals.
-- Without VIE or date, matching relies on measurements, site and sex, so expect lower accuracy than the VIE-based model.
+- Pairwise scores require calibration before being reported as true probabilities.
+- A strong pairwise match should be interpreted as evidence from the existing candidate history.
+- Candidate ranking can change as more salamanders are added.
+- VIE is excluded on purpose, so morphometric similarity cannot fully replace a unique tag or photograph.
