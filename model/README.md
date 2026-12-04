@@ -5,7 +5,13 @@ This model separates two decisions:
 1. **Binary recapture:** Is the capture likely new or previously seen?
 2. **Pairwise identity:** Which past salamander profile is most likely the same individual?
 
-The final combined decision is evidence from both models. VIE is not used as a feature, and capture dates are not model inputs. Dates are used only to sort captures and create temporally valid training pairs.
+The final decision requires agreement from both models:
+
+- Both models agree recapture: **likely recapture**
+- Both models agree new: **likely new animal**
+- The models disagree: **needs review**
+
+VIE is not used as a feature. Capture dates are not model inputs; dates are used only to sort captures and create temporally valid training pairs.
 
 ## Architecture
 
@@ -18,11 +24,14 @@ new capture
     +--> Pairwise identity classifier
            └--> P(same animal) for each candidate
 
-Binary evidence OR strong pairwise evidence --> likely recapture/new
+binary recapture AND strong pairwise match --> likely recapture
+binary new AND no strong pairwise match --> likely new animal
+models disagree --> needs review
+
 Pairwise probabilities --> ranked top-k candidate animals
 ```
 
-The pairwise and binary components have separate thresholds. Neither probability should be interpreted as a globally calibrated combined probability.
+The pairwise and binary components have separate thresholds. Neither probability is a globally calibrated combined probability.
 
 ## Workflow
 
@@ -36,6 +45,7 @@ The pairwise and binary components have separate thresholds. Neither probability
 8. Validate identity ranking with earlier captures only.
 9. Refit the selected models on the available training data.
 10. Save the combined artifact and CSV evaluation report.
+11. Present records as recapture, new, or needs-review according to the AND rule.
 
 ## Inputs
 
@@ -75,9 +85,27 @@ The result also sets:
 
 - `attrs["binary_probability"]`: binary recapture probability
 - `attrs["pair_probability"]`: strongest same-animal pair probability
-- `attrs["combined_score"]`: stronger of the binary and pairwise scores
+- `attrs["combined_score"]`: binary probability multiplied by pair probability for reporting only
 - `attrs["verdict"]`: combined recapture verdict
 - `attrs["best_candidate"]`: candidate with the strongest pair probability
+- `attrs["binary_recap"]`: whether the binary model exceeded its threshold
+- `attrs["strong_pair_match"]`: whether the strongest pair score exceeded its threshold
+
+## Combined decision rule
+
+```python
+binary_recap = binary_probability >= binary_threshold
+strong_match = pair_probability >= pair_threshold
+
+if binary_recap and strong_match:
+    verdict = "likely recapture"
+elif not binary_recap and not strong_match:
+    verdict = "likely new animal"
+else:
+    verdict = "needs review"
+```
+
+The AND rule is intentionally conservative. It is less likely to label an animal as recaptured without agreement from both models, but it can increase false negatives and the number of records requiring manual review.
 
 ## Metrics
 
@@ -121,25 +149,9 @@ These pairwise metrics indicate strong ranking information, but PR-AUC and macro
 
 The binary model is a moderate baseline. It has 70.67% test accuracy and 0.6695 test PR-AUC, but misses 129 recaptures.
 
-The pairwise model provides stronger same-versus-different pair discrimination with 0.9219 AUC. It should be reported as a paired candidate-evidence model, not as a replacement for the binary recapture model.
+The pairwise model provides strong same-versus-different pair discrimination with 0.9219 AUC, while its 0.5791 PR-AUC is lower than the previous estimate and should be reported accurately. It should be reported as a paired candidate-evidence model, not as a replacement for the binary recapture model.
 
-The combined decision uses the binary model and the strongest pairwise candidate:
-
-```python
-binary_probability = binary_model.predict_proba(make_row(...))[0, 1]
-pair_probability = max(find_match_probabilities(query))
-
-verdict = (
-    "likely recapture"
-    if (
-        binary_probability >= binary_threshold
-        or pair_probability >= pair_threshold
-    )
-    else "likely new animal"
-)
-```
-
-This is an evidence-combination rule; the two model scores are not one calibrated probability.
+The combined AND rule treats agreement as stronger evidence and disagreement as uncertainty. This rule has not yet been evaluated end-to-end on held-out recapture labels, so its own precision, recall, and needs-review rate should not be inferred from the individual model metrics.
 
 ## Files
 
