@@ -2,8 +2,8 @@
 base = "light"
 primaryColor = "#196B24"
 backgroundColor = "#FBF8F1"
-secondaryBackgroundColor = "#F2EDE0"
-textColor = "#2B2A22"
+secondaryBackgroundColor = "#F3EEE0"
+textColor = "#25261F"
 font = "sans serif"
 baseRadius = "large"
 
