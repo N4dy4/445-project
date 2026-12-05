@@ -1,0 +1,23 @@
+Connect Streamlit UI to the model through an MCP server; green/off-white/orange redesign
+
+- Add mcp_server/salamander_server.py (FastMCP, stdio): tools find_matches,
+  get_capture_history, get_dataset_summary; resource salamander://model/card;
+  prompt review_capture
+- Add src/salamander_core.py: loads binary_plus_combined_matcher.joblib, rebuilds
+  engineered features and pair features, applies the binary AND pairwise rule
+- Add app/mcp_client.py: persistent MCP client session for Streamlit reruns,
+  with one automatic reconnect
+- Rewrite app/streamlit_app.py to call MCP tools only (no placeholder matcher),
+  show verdict, both model probabilities vs thresholds, ranked candidates,
+  comparison table and history chart; results persist across reruns
+- Restyle (app/styles.py, .streamlit/config.toml): palette sampled from project
+  photos, orange accent, rounded cards, photo hero
+- Optional entry fields (VIE tag, capture date, photo name, notes): cross-checked
+  against the record via field_evidence + new lookup_vie MCP tool; never fed to
+  the model; CSV download of the capture record
+- Remove app/matcher.py (Euclidean stand-in); add tests/test_core.py
+- Export the joblib to model/export/ (NumPy trees + CSV/JSON) via
+  scripts/export_model.py so the app runs on Python 3.14 without scikit-learn
+  (parity with sklearn to 1e-16); pin mcp<2; add .gitignore; README rewritten
+
+After pulling: git rm -r --cached .venv .DS_Store (they were committed)

@@ -1,354 +1,146 @@
-"""Responsive field-guide styling with a layered photo-gradient hero header."""
+"""Theme for the salamander frontend.
 
+Palette is sampled from the project photos: leaf and canopy greens from the
+forest stream, near-black moss and bark from the salamander-on-trunk shots,
+and the orange/amber from the salamander's own markings.
+"""
 from __future__ import annotations
 
 import base64
+from functools import lru_cache
 from pathlib import Path
 
-FOREST_DARK = "#122417"
-MOSS_PRIMARY = "#1E5631"
-MOSS_SOFT = "#2E7D46"
-MOSS_LIGHT = "#E9EEEA"
-AMBER_ACCENT = "#D96B27"
-AMBER_HOVER = "#B85519"
-PARCHMENT = "#F6F4EE"
-SURFACE = "#FFFFFF"
-SURFACE_MUTED = "#ECE8DC"
-INK = "#1D241E"
-INK_MUTED = "#59635A"
-BORDER = "#DDD6C5"
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+FOREST = "#0F3D1A"   # deepest canopy shadow
+GREEN = "#196B24"    # primary
+MOSS = "#4F7F2E"
+LEAF = "#8CC63F"     # sunlit leaves
+MIST = "#E8F0DD"     # pale green wash
+OFFWHITE = "#FBF8F1"
+CREAM = "#F3EEE0"
+BARK = "#5B4A36"
+INK = "#25261F"
+ORANGE = "#BF4E14"   # accent
+AMBER = "#E58A2B"
 
 
-def _image_to_data_uri(image_path: Path | None) -> str:
-    """Return a data URI for the header image if present, else empty string."""
-    if image_path is None or not image_path.exists():
+@lru_cache(maxsize=None)
+def data_uri(name: str) -> str:
+    p = ASSETS / name
+    if not p.exists():
         return ""
-    suffix = image_path.suffix.lower().lstrip(".")
-    mime = "jpeg" if suffix in ("jpg", "jpeg") else (suffix or "jpeg")
-    encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
-    return f"data:image/{mime};base64,{encoded}"
+    return f"data:image/jpeg;base64,{base64.b64encode(p.read_bytes()).decode()}"
 
 
-def build_css(header_image_path: Path | None = None) -> str:
-    """Generate responsive stylesheet for the Salamander ID Streamlit app."""
-    data_uri = _image_to_data_uri(header_image_path)
+def hero_html() -> str:
+    return f"""
+<div class="hero" style="--bg:url('{data_uri('forest_stream.jpg')}')">
+  <div class="hero-text">
+    <div class="hero-badge">Mark&ndash;recapture field console</div>
+    <h1>Salamander Match Finder</h1>
+    <p>Enter a new capture&rsquo;s measurements. Two models weigh in on whether this
+    animal has been caught before, and which salamander on record it most likely is.</p>
+  </div>
+  <img class="hero-photo" src="{data_uri('salamander_moss.jpg')}" alt="Fire salamander on mossy bark"/>
+</div>"""
 
-    if data_uri:
-        hero_bg = (
-            "background: "
-            "linear-gradient(120deg, rgba(14, 31, 19, 0.88) 0%, "
-            "rgba(24, 62, 34, 0.74) 52%, rgba(15, 24, 18, 0.86) 100%), "
-            f'url("{data_uri}") center 62% / cover no-repeat;'
-        )
-        photo_layer = f"""
-        .st-key-hero::before {{
-          content: "";
-          position: absolute;
-          inset: 0;
-          background: url("{data_uri}") center 62% / cover no-repeat;
-          opacity: 0.28;
-          filter: saturate(1.1) contrast(1.05);
-          pointer-events: none;
-          z-index: 0;
-        }}
-        .st-key-hero > * {{
-          position: relative;
-          z-index: 1;
-        }}
-        """
-    else:
-        hero_bg = (
-            f"background: linear-gradient(120deg, {FOREST_DARK} 0%, "
-            f"{MOSS_PRIMARY} 60%, #172B1D 100%);"
-        )
-        photo_layer = ""
 
+def build_css() -> str:
     return f"""
 <style>
 :root {{
-  --forest-dark: {FOREST_DARK};
-  --moss: {MOSS_PRIMARY};
-  --moss-soft: {MOSS_SOFT};
-  --moss-light: {MOSS_LIGHT};
-  --amber: {AMBER_ACCENT};
-  --amber-hover: {AMBER_HOVER};
-  --parchment: {PARCHMENT};
-  --surface: {SURFACE};
-  --surface-muted: {SURFACE_MUTED};
-  --ink: {INK};
-  --ink-muted: {INK_MUTED};
-  --border: {BORDER};
+  --forest:{FOREST}; --green:{GREEN}; --moss:{MOSS}; --leaf:{LEAF}; --mist:{MIST};
+  --off:{OFFWHITE}; --cream:{CREAM}; --bark:{BARK}; --ink:{INK}; --orange:{ORANGE}; --amber:{AMBER};
+  --radius:22px; --shadow:0 6px 24px rgba(15,61,26,.08);
 }}
+.stApp {{ background: radial-gradient(1200px 500px at 10% -10%, #fff 0%, var(--off) 55%), var(--off); color:var(--ink); }}
+.block-container {{ max-width: 1120px; padding-top: 1.6rem; padding-bottom: 3rem; }}
+header[data-testid="stHeader"] {{ background: transparent; }}
+h1,h2,h3,h4 {{ color: var(--forest); letter-spacing:-.01em; }}
+h3 {{ margin-top:1.4rem; }}
 
-/* Canvas & responsive container */
-.stApp {{
-  background:
-    radial-gradient(circle at 90% 8%, rgba(46, 125, 70, 0.07), transparent 36%),
-    var(--parchment);
-  color: var(--ink);
-  overflow-x: hidden;
-}}
+/* hero */
+.hero {{ position:relative; display:flex; align-items:center; justify-content:space-between; gap:2rem;
+  padding:2.4rem 2.6rem; border-radius:32px; overflow:hidden; color:#fff; box-shadow:var(--shadow);
+  background: linear-gradient(100deg, rgba(15,61,26,.93) 0%, rgba(25,107,36,.78) 55%, rgba(25,107,36,.35) 100%), var(--bg) center/cover; }}
+.hero h1 {{ color:#fff; font-size:2.5rem; margin:.5rem 0 .4rem; padding:0; line-height:1.1; }}
+.hero p {{ color:rgba(255,255,255,.9); max-width:34rem; font-size:1.02rem; line-height:1.55; margin:0; }}
+.hero-badge {{ display:inline-block; padding:.28rem .85rem; border-radius:999px; font-size:.78rem; font-weight:600;
+  letter-spacing:.06em; text-transform:uppercase; background:var(--orange); color:#fff; }}
+.hero-photo {{ width:170px; height:170px; object-fit:cover; border-radius:50%; flex:none;
+  border:5px solid rgba(251,248,241,.95); box-shadow:0 10px 30px rgba(0,0,0,.35); }}
+@media (max-width:760px) {{ .hero {{ flex-direction:column-reverse; align-items:flex-start; padding:1.6rem; }}
+  .hero h1 {{ font-size:1.9rem; }} .hero-photo {{ width:110px; height:110px; }} }}
 
-header[data-testid="stHeader"] {{
-  background: transparent;
-}}
+/* stat strip */
+[data-testid="stMetric"] {{ background:#fff; border:1px solid #E6E0CF; border-radius:var(--radius); padding:.9rem 1.1rem; box-shadow:var(--shadow); }}
+[data-testid="stMetricLabel"] p {{ color:var(--bark); font-size:.82rem; text-transform:uppercase; letter-spacing:.05em; }}
+[data-testid="stMetricValue"] {{ color:var(--green); font-weight:700; }}
 
-.block-container {{
-  max-width: 1040px;
-  padding-top: 1.5rem;
-  padding-bottom: 3rem;
-  padding-left: clamp(1rem, 3vw, 2.5rem);
-  padding-right: clamp(1rem, 3vw, 2.5rem);
-}}
+/* form */
+[data-testid="stForm"] {{ background:#fff; border:1px solid #E6E0CF; border-radius:28px; padding:1.5rem 1.6rem; box-shadow:var(--shadow); }}
+[data-testid="stForm"] label p {{ color:var(--forest); font-weight:600; }}
+div[data-baseweb="select"] > div, div[data-baseweb="input"], div[data-baseweb="base-input"] {{
+  border-radius:16px !important; background:var(--off) !important; border-color:#DAD3BE !important; }}
+div[data-baseweb="select"] > div:focus-within, div[data-baseweb="input"]:focus-within {{ border-color:var(--green) !important; box-shadow:0 0 0 3px rgba(25,107,36,.15) !important; }}
+.stFormSubmitButton button, .stButton button {{ background:var(--orange); color:#fff; border:0; border-radius:999px;
+  padding:.65rem 1.7rem; font-weight:600; box-shadow:0 4px 14px rgba(191,78,20,.3); transition:transform .12s, background .12s; }}
+.stFormSubmitButton button:hover, .stButton button:hover {{ background:#a9430f; color:#fff; transform:translateY(-1px); }}
+.stFormSubmitButton button:active {{ transform:none; }}
 
-/* Hero header */
-.st-key-hero {{
-  position: relative;
-  overflow: hidden;
-  {hero_bg}
-  color: #FFFFFF;
-  border-radius: 18px;
-  padding: clamp(1.35rem, 3.5vw, 2.2rem);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-left: 6px solid var(--amber);
-  box-shadow: 0 14px 34px rgba(18, 36, 23, 0.18);
-  margin-bottom: 1.15rem;
-}}
-{photo_layer}
+/* tabs */
+button[data-baseweb="tab"] {{ border-radius:999px; padding:.4rem 1rem; color:var(--bark); }}
+button[data-baseweb="tab"][aria-selected="true"] {{ background:var(--mist); color:var(--forest); font-weight:700; }}
+div[data-baseweb="tab-highlight"] {{ background:var(--orange) !important; height:3px; border-radius:3px; }}
 
-.st-key-hero h1 {{
-  margin: 0 0 0.4rem 0;
-  font-size: clamp(1.55rem, 4vw, 2.15rem);
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: #FFFFFF;
-  line-height: 1.15;
-}}
+/* verdict */
+.verdict {{ border-radius:var(--radius); padding:1.2rem 1.5rem; margin:.6rem 0 1rem; display:flex; gap:1rem; align-items:center; box-shadow:var(--shadow); }}
+.verdict .v-title {{ font-size:1.35rem; font-weight:800; line-height:1.15; }}
+.verdict .v-sub {{ font-size:.93rem; opacity:.9; margin-top:.15rem; }}
+.verdict .v-dot {{ width:46px; height:46px; border-radius:50%; flex:none; display:grid; place-items:center; font-size:1.4rem; font-weight:800; }}
+.verdict.recap {{ background:var(--green); color:#fff; }} .verdict.recap .v-dot {{ background:rgba(255,255,255,.2); }}
+.verdict.new {{ background:var(--mist); color:var(--forest); border:1.5px solid var(--leaf); }} .verdict.new .v-dot {{ background:var(--leaf); color:var(--forest); }}
+.verdict.review {{ background:#FFF1E4; color:#7A3008; border:1.5px solid var(--orange); }} .verdict.review .v-dot {{ background:var(--orange); color:#fff; }}
 
-.st-key-hero p {{
-  margin: 0;
-  color: rgba(246, 244, 238, 0.92);
-  font-size: clamp(0.92rem, 2vw, 1.02rem);
-  line-height: 1.5;
-  max-width: 42rem;
-}}
+/* gauges */
+.card {{ background:#fff; border:1px solid #E6E0CF; border-radius:var(--radius); padding:1.1rem 1.3rem; box-shadow:var(--shadow); height:100%; }}
+.card .k {{ font-size:.78rem; text-transform:uppercase; letter-spacing:.06em; color:var(--bark); font-weight:600; }}
+.card .big {{ font-size:2rem; font-weight:800; color:var(--green); line-height:1.1; margin:.2rem 0 .6rem; }}
+.card .note {{ font-size:.82rem; color:var(--bark); margin-top:.5rem; }}
+.gauge {{ position:relative; height:14px; border-radius:999px; background:var(--cream); overflow:visible; }}
+.gauge .fill {{ height:100%; border-radius:999px; background:linear-gradient(90deg,var(--moss),var(--leaf)); }}
+.gauge .fill.hot {{ background:linear-gradient(90deg,var(--green),var(--moss)); }}
+.gauge .tick {{ position:absolute; top:-5px; width:3px; height:24px; background:var(--orange); border-radius:2px; }}
 
-.hero-badge {{
-  display: inline-block;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #FDE6D8;
-  background: rgba(217, 107, 39, 0.28);
-  border: 1px solid rgba(253, 230, 216, 0.35);
-  padding: 0.22rem 0.6rem;
-  border-radius: 999px;
-  margin-bottom: 0.65rem;
-}}
+/* candidates */
+.cand {{ background:#fff; border:1px solid #E6E0CF; border-radius:26px; padding:1.1rem 1.3rem; margin-bottom:.9rem; box-shadow:var(--shadow);
+  display:grid; grid-template-columns:54px 1fr 130px; gap:1rem; align-items:center; }}
+.cand.best {{ border:2px solid var(--green); background:linear-gradient(180deg,#fff 0%,var(--mist) 220%); }}
+.cand .rank {{ width:46px; height:46px; border-radius:50%; background:var(--mist); color:var(--forest); font-weight:800; font-size:1.2rem; display:grid; place-items:center; }}
+.cand.best .rank {{ background:var(--green); color:#fff; }}
+.cand .cid {{ font-size:1.15rem; font-weight:800; color:var(--forest); }}
+.chip {{ display:inline-block; padding:.12rem .65rem; border-radius:999px; font-size:.75rem; font-weight:600; margin-left:.4rem; background:var(--cream); color:var(--bark); vertical-align:middle; }}
+.chip.o {{ background:var(--orange); color:#fff; }} .chip.g {{ background:var(--green); color:#fff; }}
+.cand .meta {{ color:var(--bark); font-size:.88rem; margin-top:.25rem; }}
+.cand .meta b {{ color:var(--ink); }}
+.cand .score {{ text-align:right; }} .cand .score .n {{ font-size:1.7rem; font-weight:800; color:var(--green); line-height:1; }}
+.cand .score .l {{ font-size:.72rem; color:var(--bark); text-transform:uppercase; letter-spacing:.05em; }}
+.cand .gauge {{ margin-top:.7rem; height:10px; }} .cand .gauge .tick {{ height:20px; top:-5px; }}
+@media (max-width:760px) {{ .cand {{ grid-template-columns:44px 1fr; }} .cand .score {{ grid-column:1 / -1; text-align:left; }} }}
 
-/* Section headings */
-h3 {{
-  color: var(--moss);
-  font-weight: 750;
-  font-size: clamp(1.05rem, 2.4vw, 1.2rem);
-  letter-spacing: -0.01em;
-  margin: 1.5rem 0 0.6rem 0;
-}}
+.evi ul {{ list-style:none; margin:.5rem 0 0; padding:0; }}
+.evi li {{ display:flex; gap:.6rem; padding:.35rem .7rem; border-radius:12px; margin-bottom:.3rem; font-size:.92rem; }}
+.evi li span {{ font-weight:800; width:1rem; flex:none; text-align:center; }}
+.evi .e-agree {{ background:var(--mist); color:var(--forest); }} .evi .e-conflict {{ background:#FFF1E4; color:#7A3008; border:1px solid var(--orange); }}
+.evi .e-info {{ background:var(--off); }} .evi .e-note {{ color:var(--bark); font-size:.82rem; }}
+.evi .meta-line {{ font-size:.9rem; color:var(--bark); margin-top:.3rem; }}
+/* empty state */
+.empty {{ display:flex; gap:1.4rem; align-items:center; background:var(--mist); border:1.5px dashed var(--moss); border-radius:28px; padding:1.4rem 1.6rem; margin-bottom:1rem; color:var(--forest); }}
+.empty img {{ width:120px; height:150px; object-fit:cover; border-radius:22px; flex:none; }}
+.empty b {{ color:var(--green); }}
 
-/* KPI metric cards — prevent awkward text ellipsis */
-div[data-testid="stMetric"] {{
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0.8rem 0.95rem;
-  box-shadow: 0 2px 10px rgba(29, 36, 30, 0.04);
-  min-width: 0;
-}}
-
-div[data-testid="stMetric"] label {{
-  color: var(--ink-muted) !important;
-  font-weight: 600;
-  font-size: 0.82rem !important;
-}}
-
-div[data-testid="stMetric"] div[data-testid="stMetricValue"] {{
-  color: var(--ink) !important;
-  font-weight: 800;
-  font-size: clamp(1rem, 1.85vw, 1.55rem) !important;
-  white-space: nowrap;
-}}
-
-/* Capture form card */
-[data-testid="stForm"] {{
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: clamp(1rem, 3vw, 1.5rem);
-  box-shadow: 0 6px 22px rgba(29, 36, 30, 0.05);
-}}
-
-[data-testid="stForm"] label p {{
-  font-weight: 650;
-  color: var(--ink);
-}}
-
-div[data-baseweb="select"] > div,
-div[data-baseweb="input"],
-div[data-baseweb="base-input"] {{
-  border-radius: 10px !important;
-  background: var(--parchment) !important;
-}}
-
-.st-key-history-candidate-select [data-testid="stSelectbox"] [role="group"] {{
-  background: var(--moss-light) !important;
-}}
-
-.st-key-history-candidate-select [data-testid="stSelectbox"] input[role="combobox"] {{
-  background: transparent !important;
-}}
-
-div[data-baseweb="select"] > div,
-div[data-baseweb="input"] {{
-  border-color: var(--border) !important;
-}}
-
-div[data-baseweb="input"]:focus-within,
-div[data-baseweb="select"] > div:focus-within {{
-  border-color: var(--moss) !important;
-  box-shadow: 0 0 0 3px rgba(30, 86, 49, 0.16) !important;
-}}
-
-/* Primary submit & action buttons */
-.stButton > button,
-[data-testid="stFormSubmitButton"] > button {{
-  background: var(--amber);
-  color: #FFFFFF;
-  border: none;
-  border-radius: 10px;
-  padding: 0.65rem 1.5rem;
-  font-weight: 700;
-  font-size: 0.96rem;
-  transition: background 0.15s ease, transform 0.15s ease;
-}}
-
-.stButton > button:hover,
-[data-testid="stFormSubmitButton"] > button:hover {{
-  background: var(--amber-hover);
-  color: #FFFFFF;
-  transform: translateY(-1px);
-  border: none;
-}}
-
-.stButton > button:active,
-[data-testid="stFormSubmitButton"] > button:active {{
-  transform: translateY(0);
-}}
-
-/* Match candidate cards */
-.st-key-match-0,
-.st-key-match-1,
-.st-key-match-2,
-.st-key-match-3,
-.st-key-match-4 {{
-  background: var(--surface);
-  border-radius: 14px;
-  padding: clamp(0.95rem, 2.5vw, 1.25rem);
-  margin-bottom: 0.8rem;
-  border: 1px solid var(--border);
-  box-shadow: 0 4px 16px rgba(29, 36, 30, 0.05);
-}}
-
-.st-key-match-0 {{
-  border-left: 5px solid var(--amber);
-  background: linear-gradient(90deg, rgba(217, 107, 39, 0.04) 0%, var(--surface) 28%);
-}}
-
-.rank {{
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 800;
-  font-size: 1.1rem;
-  color: #FFFFFF;
-  background: var(--moss);
-}}
-
-.st-key-match-0 .rank {{
-  background: var(--amber);
-}}
-
-.st-key-match-0 [data-testid="stProgress"] > div > div {{
-  background: var(--amber);
-}}
-
-.top-tag {{
-  display: inline-block;
-  margin-left: 0.45rem;
-  padding: 0.12rem 0.55rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  border-radius: 999px;
-  background: rgba(217, 107, 39, 0.14);
-  color: var(--amber-hover);
-  vertical-align: middle;
-}}
-
-.score-box {{
-  text-align: right;
-}}
-
-.score-val {{
-  font-size: clamp(1.2rem, 2.5vw, 1.45rem);
-  font-weight: 800;
-  color: var(--moss);
-  line-height: 1.1;
-}}
-
-.st-key-match-0 .score-val {{
-  color: var(--amber-hover);
-}}
-
-.score-lbl {{
-  font-size: 0.78rem;
-  color: var(--ink-muted);
-}}
-
-.empty {{
-  background: var(--surface-muted);
-  border-radius: 14px;
-  padding: 1.4rem;
-  text-align: center;
-  color: var(--ink-muted);
-  border: 1px dashed #C7BEAA;
-}}
-
-.footer {{
-  text-align: center;
-  color: var(--ink-muted);
-  font-size: 0.85rem;
-  margin-top: 2.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-}}
-
-/* Mobile adjustments */
-@media (max-width: 640px) {{
-  .stButton > button,
-  [data-testid="stFormSubmitButton"] > button {{
-    width: 100%;
-  }}
-
-  .score-box {{
-    text-align: left;
-    margin-top: 0.25rem;
-  }}
-}}
+[data-testid="stExpander"] {{ border-radius:20px; border-color:#E6E0CF; background:#fff; }}
+.footer {{ text-align:center; color:var(--bark); font-size:.82rem; margin-top:2.5rem; opacity:.8; }}
 </style>
 """
-
-
-CSS = build_css()

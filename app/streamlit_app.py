@@ -1,284 +1,235 @@
-"""Salamander ID & match finder: Streamlit frontend.
+"""Salamander Match Finder: Streamlit frontend.
+
+The UI never loads the model. It talks to the MCP server in
+mcp_server/salamander_server.py (spawned over stdio by app/mcp_client.py).
 
 Run from the repo root:  streamlit run app/streamlit_app.py
 """
-
 from __future__ import annotations
 
 import sys
+from html import escape
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 APP_DIR = Path(__file__).resolve().parent
-REPO_ROOT = APP_DIR.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from matcher import Matcher, load_history  # noqa: E402
-from styles import build_css  # noqa: E402
+from mcp_client import MCPBridge, MCPError  # noqa: E402
+from styles import build_css, data_uri, hero_html  # noqa: E402
 
-HEADER_IMAGE_CANDIDATES = [
-    APP_DIR / "assets" / "image_022006.jpg",
-    APP_DIR / "image_022006.jpg",
-    REPO_ROOT / "assets" / "image_022006.jpg",
-    REPO_ROOT / "image_022006.jpg",
-]
+st.set_page_config(page_title="Salamander Match Finder", page_icon=":material/eco:", layout="wide")
+st.markdown(build_css(), unsafe_allow_html=True)
 
 
-def resolve_header_image() -> Path | None:
-    for candidate in HEADER_IMAGE_CANDIDATES:
-        if candidate.exists():
-            return candidate
-    return None
+# --------------------------------------------------------------------- MCP
+@st.cache_resource(show_spinner="Starting the salamander MCP server…")
+def get_bridge() -> MCPBridge:
+    return MCPBridge().connect()
 
 
-st.set_page_config(
-    page_title="Salamander ID System",
-    page_icon=":material/database_search:",
-    layout="wide",
-)
-st.markdown(build_css(resolve_header_image()), unsafe_allow_html=True)
+def call_tool(name: str, args: dict | None = None):
+    """Call an MCP tool; reconnect once if the server process died."""
+    try:
+        return get_bridge().call(name, args)
+    except MCPError as e:
+        if str(e).startswith("MCP call failed"):
+            get_bridge.clear()
+            return get_bridge().call(name, args)
+        raise
 
 
-@st.cache_resource(show_spinner=False)
-def get_matcher() -> Matcher:
-    return Matcher(load_history())
+try:
+    bridge = get_bridge()
+    summary = call_tool("get_dataset_summary")
+except Exception as e:  # server failed to start
+    st.error(f"Could not start the MCP model server: {e}")
+    st.stop()
 
-
-matcher = get_matcher()
-history_df = matcher.history
-ranges = matcher.ranges
-
-# --- Hero Header ---
-with st.container(key="hero"):
-    st.markdown('<div class="hero-badge">Mark-Recapture Field Console</div>', unsafe_allow_html=True)
-    st.markdown("# Salamander ID System")
-    st.markdown(
-        "Log a new field capture to identify closely matched individuals on record, "
-        "compare candidate morphometrics, and inspect prior sighting histories."
-    )
-
-# --- Dataset Overview Strip ---
-unique_ids = int(history_df["Salamander ID"].nunique())
-total_captures = len(history_df)
-site_count = len(matcher.sites)
-date_series = pd.to_datetime(history_df["t"], errors="coerce")
-date_min = date_series.min()
-date_max = date_series.max()
-
-if pd.notna(date_min) and pd.notna(date_max):
-    span_label = (
-        f"{date_min:%Y}"
-        if date_min.year == date_max.year
-        else f"{date_min:%Y}\u2013{date_max:%Y}"
-    )
-else:
-    span_label = "N/A"
-
+# -------------------------------------------------------------------- hero
+st.markdown(hero_html(), unsafe_allow_html=True)
+st.write("")
 k1, k2, k3, k4 = st.columns(4)
-k1.metric("Unique IDs", f"{unique_ids:,}")
-k2.metric("Total Captures", f"{total_captures:,}")
-k3.metric("Survey Sites", f"{site_count}")
-k4.metric("Record Span", span_label)
+k1.metric("Known salamanders", f"{summary['unique_animals']:,}")
+k2.metric("Captures on record", f"{summary['total_captures']:,}")
+k3.metric("Survey sites", len(summary["sites"]))
+k4.metric("Candidate pool", str(summary["year_min"]) if summary["year_min"] == summary["year_max"] else f"{summary['year_min']}–{summary['year_max']}")
 
-# --- Capture Input Section ---
-st.markdown("### :material/note_alt: Capture details")
-
+# -------------------------------------------------------------------- form
+st.markdown("### :material/edit_note: New capture")
+R = summary["ranges"]
 with st.form("capture_form"):
-    c1, c2, c6 = st.columns([2, 1.5, 1.5])
-    site = c1.selectbox(
-        ":material/location_on: Site",
-        matcher.sites,
-        index=None,
-        placeholder="Choose a survey site",
-    )
-    sex = c2.selectbox(
-        ":material/wc: Sex",
-        ["M", "F"],
-        index=None,
-        placeholder="Choose sex",
-        format_func=lambda s: {"M": "Male", "F": "Female"}.get(str(s), str(s)),
-    )
-    top_k = c6.selectbox(
-        ":material/database_search: Candidates shown",
-        [3, 5],
-        index=0,
-        format_func=lambda n: f"Top {n} matches",
-    )
+    c1, c2, c3 = st.columns([2, 1.5, 1.5])
+    site = c1.selectbox("Site", summary["sites"], index=None, placeholder="Choose a survey site")
+    sex = c2.selectbox("Sex", ["M", "F"], index=None, placeholder="Choose sex",
+                       format_func=lambda s: {"M": "Male", "F": "Female"}[s])
+    top_k = c3.selectbox("Candidates shown", [3, 5], format_func=lambda n: f"Top {n}")
+    c4, c5, c6 = st.columns(3)
+    weight = c4.number_input("Weight", value=None, min_value=0.0, step=0.1, format="%.1f", placeholder="e.g. 18.3",
+                             help=f"Range on record: {R['Weight'][0]:.1f} – {R['Weight'][1]:.1f}")
+    tail = c5.number_input("Tail length", value=None, min_value=0.0, step=0.1, format="%.2f", placeholder="e.g. 10.40",
+                           help=f"Range on record: {R['Tail Length'][0]:.1f} – {R['Tail Length'][1]:.1f}")
+    total = c6.number_input("Total length", value=None, min_value=0.0, step=0.1, format="%.2f", placeholder="e.g. 18.20",
+                            help=f"Range on record: {R['Total Length'][0]:.1f} – {R['Total Length'][1]:.1f}")
+    with st.expander("Optional details: VIE tag, date, photo, notes"):
+        o1, o2, o3 = st.columns(3)
+        vie_in = o1.text_input("VIE tag", max_chars=4, placeholder="e.g. PBBP",
+                               help="4 color letters. Not used by the model; cross-checked against the record.")
+        date_in = o2.date_input("Capture date", value=None, format="YYYY-MM-DD",
+                                help="Not used by the model; checked against each candidate's recorded dates.")
+        file_in = o3.text_input("Photo / file name", placeholder="e.g. IMG-0342")
+        notes_in = st.text_area("Notes", placeholder="e.g. broken tail", height=80)
+    st.caption("Use the same units as the dataset. The optional fields never change the model's verdict.")
+    submitted = st.form_submit_button(":material/search: Find matches")
 
-    c3, c4, c5 = st.columns(3)
-    weight_raw = c3.number_input(
-        ":material/monitor_weight: Weight",
-        value=None,
-        min_value=0.0,
-        step=0.1,
-        format="%.1f",
-        placeholder="e.g. 18.3",
-        help=f"Record range: {ranges['Weight'][0]:.1f} – {ranges['Weight'][1]:.1f}",
-    )
-    tail_raw = c4.number_input(
-        ":material/straighten: Tail Length",
-        value=None,
-        min_value=0.0,
-        step=0.1,
-        format="%.2f",
-        placeholder="e.g. 10.4",
-        help=f"Record range: {ranges['Tail Length'][0]:.1f} – {ranges['Tail Length'][1]:.1f}",
-    )
-    total_raw = c5.number_input(
-        ":material/straighten: Total Length",
-        value=None,
-        min_value=0.0,
-        step=0.1,
-        format="%.2f",
-        placeholder="e.g. 18.2",
-        help=f"Record range: {ranges['Total Length'][0]:.1f} – {ranges['Total Length'][1]:.1f}",
-    )
-
-    st.caption("Use the same measurement units as the dataset's records.")
-    submitted = st.form_submit_button(":material/search: Find closest matches")
-
-# --- Results & Inspection Section ---
-st.markdown("### :material/database_search: Closest matches")
-
-if not submitted:
-    st.markdown(
-        '<div class="empty">Fill in the form above and press <b>Find closest matches</b> '
-        "to rank candidate salamanders and inspect their sighting history.</div>",
-        unsafe_allow_html=True,
-    )
-else:
-    missing = [
-        label
-        for label, val in [
-            ("Site", site),
-            ("Sex", sex),
-            ("Weight", weight_raw),
-            ("Tail Length", tail_raw),
-            ("Total Length", total_raw),
-        ]
-        if val is None or val == ""
-    ]
-
+if submitted:
+    missing = [n for n, v in [("Site", site), ("Sex", sex), ("Weight", weight), ("Tail length", tail), ("Total length", total)] if v is None]
     if missing:
         st.warning("Please fill in: " + ", ".join(missing))
+    elif total <= tail:
+        st.warning("Total length must be larger than tail length (body length = total − tail).")
+    elif vie_in.strip() and not (len(vie_in.strip()) == 4 and vie_in.strip().isalpha()):
+        st.warning("VIE tag must be 4 color letters, e.g. PBBP (or leave it blank).")
     else:
-        assert site is not None
-        assert sex is not None
-        assert weight_raw is not None
-        assert tail_raw is not None
-        assert total_raw is not None
+        q = {"site": site, "sex": sex, "weight": float(weight), "tail_length": float(tail),
+             "total_length": float(total), "top_k": int(top_k)}
+        if vie_in.strip():
+            q["vie_tag"] = vie_in.strip().upper()
+        if date_in:
+            q["capture_date"] = date_in.isoformat()
+        extras = {"file_name": file_in.strip(), "notes": notes_in.strip()}
+        try:
+            with st.spinner("Asking the model…"):
+                st.session_state["result"] = call_tool("find_matches", q)
+                st.session_state["query"] = q
+                st.session_state["extras"] = extras
+        except MCPError as e:
+            st.session_state.pop("result", None)
+            st.error(str(e))
 
-        w_val = float(weight_raw)
-        tail_val = float(tail_raw)
-        total_val = float(total_raw)
-        k_val = int(top_k) if top_k is not None else 3
+# ----------------------------------------------------------------- results
+st.markdown("### :material/travel_explore: Results")
+res, q = st.session_state.get("result"), st.session_state.get("query")
 
-        if total_val < tail_val:
-            st.warning("Total Length can't be smaller than Tail Length. Please double-check.")
-        else:
-            query = {
-                "Site": site,
-                "Sex": sex,
-                "Weight": w_val,
-                "Tail Length": tail_val,
-                "Total Length": total_val,
-            }
-            matches = matcher.find_matches(query, k=k_val)
+if not res:
+    st.markdown(
+        f'<div class="empty"><img src="{data_uri("salamander_log.jpg")}" alt="Fire salamander on a log"/>'
+        "<div><b>Nothing searched yet.</b><br>Fill in the capture above and press <b>Find matches</b>. "
+        "You&rsquo;ll get a verdict (likely recapture, likely new, or needs review), the model&rsquo;s "
+        "confidence, and the closest animals on record with their sighting history.</div></div>",
+        unsafe_allow_html=True)
+else:
+    VERDICT = {
+        "likely recapture": ("recap", "✓", "Likely recapture",
+                             "Both models agree this animal has been caught before."),
+        "likely new animal": ("new", "+", "Likely a new animal",
+                              "Both models agree there is no strong match on record."),
+        "needs review": ("review", "!", "Needs review",
+                         "The models disagree. Check the VIE tag or photo before logging this animal."),
+    }
+    cls, icon, title, sub = VERDICT[res["verdict"]]
+    st.markdown(f'<div class="verdict {cls}"><div class="v-dot">{icon}</div><div><div class="v-title">{title}</div>'
+                f'<div class="v-sub">{sub}</div></div></div>', unsafe_allow_html=True)
 
-            results_tab, compare_tab, log_tab = st.tabs(
-                [
-                    ":material/database_search: Ranked Candidates",
-                    ":material/straighten: Morphometric Comparison",
-                    ":material/calendar_month: Sighting History",
-                ]
-            )
+    def gauge(value: float, thr: float, hot: bool) -> str:
+        return (f'<div class="gauge"><div class="fill {"hot" if hot else ""}" style="width:{value*100:.1f}%"></div>'
+                f'<div class="tick" style="left:calc({thr*100:.1f}% - 1px)"></div></div>')
 
-            with results_tab:
-                for i, row in matches.iterrows():
-                    rank_num = int(str(i)) + 1 if isinstance(i, (int, float)) else 1
-                    sex_label = "Male" if row["Sex"] == "M" else "Female"
-                    seen_dt = pd.to_datetime(row["t"], errors="coerce")
-                    seen_str = seen_dt.strftime("%b %d, %Y") if pd.notna(seen_dt) else "Unknown date"
-                    sim_val = float(row["Similarity"])
+    g1, g2 = st.columns(2)
+    g1.markdown(
+        f'<div class="card"><div class="k">Binary model · P(recapture)</div><div class="big">{res["binary_probability"]*100:.0f}%</div>'
+        f'{gauge(res["binary_probability"], res["binary_threshold"], res["binary_recap"])}'
+        f'<div class="note">Orange mark = decision threshold ({res["binary_threshold"]*100:.0f}%). '
+        f'{"Above" if res["binary_recap"] else "Below"} the line.</div></div>', unsafe_allow_html=True)
+    g2.markdown(
+        f'<div class="card"><div class="k">Pairwise model · best P(same animal)</div><div class="big">{res["pair_probability"]*100:.0f}%</div>'
+        f'{gauge(res["pair_probability"], res["pair_threshold"], res["strong_pair_match"])}'
+        f'<div class="note">Orange mark = decision threshold ({res["pair_threshold"]*100:.0f}%). '
+        f'Best candidate: <b>{escape(res["best_candidate"])}</b>.</div></div>', unsafe_allow_html=True)
+    st.write("")
 
-                    with st.container(key=f"match-{i}"):
-                        rank_col, detail_col, score_col = st.columns([0.7, 6.3, 1.4])
-                        rank_col.markdown(
-                            f'<div class="rank">{rank_num}</div>',
-                            unsafe_allow_html=True,
-                        )
+    fe = res.get("field_evidence") or {}
+    ex = st.session_state.get("extras", {})
+    if fe.get("notes") or fe.get("capture_date") or ex.get("file_name") or ex.get("notes"):
+        ICON = {"agree": "✓", "conflict": "!", "info": "•", "note": "–"}
+        lis = "".join(f'<li class="e-{n["level"]}"><span>{ICON[n["level"]]}</span>{escape(n["text"])}</li>' for n in fe.get("notes", []))
+        facts = " · ".join(x for x in [
+            f"Captured <b>{escape(fe['capture_date'])}</b>" if fe.get("capture_date") else "",
+            f"Photo <b>{escape(ex['file_name'])}</b>" if ex.get("file_name") else "",
+            f"Notes: {escape(ex['notes'])}" if ex.get("notes") else ""] if x)
+        st.markdown(f'<div class="card evi"><div class="k">Field evidence · not used by the model</div>'
+                    f'{f"<div class=meta-line>{facts}</div>" if facts else ""}<ul>{lis}</ul></div>', unsafe_allow_html=True)
+        st.write("")
 
-                        if i == 0:
-                            detail_col.markdown(
-                                f"**{row['Salamander ID']}** "
-                                '<span class="top-tag">Best Match</span>',
-                                unsafe_allow_html=True,
-                            )
-                        else:
-                            detail_col.markdown(f"**{row['Salamander ID']}**")
+    t_cand, t_cmp, t_hist = st.tabs(["Ranked candidates", "Measurement comparison", "Sighting history"])
+    cands = res["candidates"]
 
-                        detail_col.markdown(
-                            f":material/location_on: **{row['Site']}** &nbsp;&bull;&nbsp; "
-                            f":material/wc: {sex_label} &nbsp;&bull;&nbsp; "
-                            f":material/monitor_weight: {float(row['Weight']):.1f} &nbsp;&bull;&nbsp; "
-                            f":material/straighten: Tail {float(row['Tail Length']):.2f} &nbsp;&bull;&nbsp; "
-                            f":material/straighten: Total {float(row['Total Length']):.2f} &nbsp;&bull;&nbsp; "
-                            f":material/calendar_month: {seen_str}"
-                        )
-                        detail_col.progress(max(0.0, min(1.0, sim_val / 100.0)))
+    with t_cand:
+        for c in cands:
+            best = c["rank"] == 1
+            strong = c["pair_probability"] >= res["pair_threshold"]
+            chips = (' <span class="chip o">Best match</span>' if best else "") + \
+                    (' <span class="chip g">Strong</span>' if strong else "") + \
+                    (' <span class="chip o">VIE match</span>' if c.get("vie_match") else "")
+            sex_l = "Male" if c["sex"] == "M" else "Female"
+            date_line = f'<div class="meta">{escape(c["date_note"])}</div>' if c.get("date_note") else ""
+            st.markdown(
+                f'<div class="cand {"best" if best else ""}"><div class="rank">{c["rank"]}</div><div>'
+                f'<div class="cid">{escape(c["salamander_id"])}{chips}</div>'
+                f'<div class="meta"><b>{escape(c["site"])}</b> · {sex_l} · {c["capture_count"]} capture{"s" if c["capture_count"] != 1 else ""} · last seen {escape(c["last_seen"])}</div>'
+                f'<div class="meta">Weight <b>{c["weight"]:.1f}</b> · Tail <b>{c["tail_length"]:.2f}</b> · Total <b>{c["total_length"]:.2f}</b></div>'
+                f'{date_line}'
+                f'{gauge(c["pair_probability"], res["pair_threshold"], strong)}</div>'
+                f'<div class="score"><div class="n">{c["pair_probability"]*100:.0f}%</div><div class="l">same animal</div></div></div>',
+                unsafe_allow_html=True)
+        st.caption("Pairwise scores are uncalibrated model outputs and are evidence, not proof of identity.")
 
-                        score_col.markdown(
-                            f'<div class="score-box">'
-                            f'<div class="score-val">{sim_val:.0f}%</div>'
-                            f'<div class="score-lbl">similarity</div>'
-                            f"</div>",
-                            unsafe_allow_html=True,
-                        )
+    with t_cmp:
+        rows = [{
+            "Salamander": c["salamander_id"], "P(same animal)": round(c["pair_probability"] * 100, 1),
+            "Site match": "Yes" if c["site"] == q["site"] else "No", "Sex match": "Yes" if c["sex"] == q["sex"] else "No",
+            "Weight (Δ)": f'{c["weight"]:.1f} ({c["weight"] - q["weight"]:+.1f})',
+            "Tail (Δ)": f'{c["tail_length"]:.2f} ({c["tail_length"] - q["tail_length"]:+.2f})',
+            "Total (Δ)": f'{c["total_length"]:.2f} ({c["total_length"] - q["total_length"]:+.2f})',
+        } for c in cands]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        d = res["derived"]
+        st.caption(f"Derived from your entry: body length {d['svl']:.2f}, tail ratio {d['tail_ratio']:.2f}. "
+                   "Candidate values are each animal's most recent capture.")
 
-                st.caption("Similarity is a relative closeness score, not a probability of identity.")
+    with t_hist:
+        pick = st.selectbox("Capture history for", [c["salamander_id"] for c in cands], key="hist_pick")
+        try:
+            hist = pd.DataFrame(call_tool("get_capture_history", {"salamander_id": pick})["captures"])
+            st.dataframe(hist.rename(columns=str.title), hide_index=True, width="stretch")
+            if len(hist) > 1 and hist["weight"].notna().sum() > 1:
+                chart = hist.assign(date=pd.to_datetime(hist["date"], errors="coerce")).set_index("date")[["weight"]]
+                st.line_chart(chart, color="#BF4E14", height=220)
+        except MCPError as e:
+            st.error(str(e))
 
-            with compare_tab:
-                comp_rows = []
-                for _, row in matches.iterrows():
-                    rec_w = float(row["Weight"])
-                    rec_tail = float(row["Tail Length"])
-                    rec_total = float(row["Total Length"])
-                    comp_rows.append(
-                        {
-                            "Salamander ID": row["Salamander ID"],
-                            "Similarity (%)": float(row["Similarity"]),
-                            "Site Match": "Yes" if row["Site"] == site else "No",
-                            "Sex Match": "Yes" if row["Sex"] == sex else "No",
-                            "Weight (Rec / Δ)": f"{rec_w:.1f} ({rec_w - w_val:+.1f})",
-                            "Tail (Rec / Δ)": f"{rec_tail:.2f} ({rec_tail - tail_val:+.2f})",
-                            "Total (Rec / Δ)": f"{rec_total:.2f} ({rec_total - total_val:+.2f})",
-                        }
-                    )
-                st.dataframe(pd.DataFrame(comp_rows), width="stretch", hide_index=True)
+if res:
+    rec = pd.DataFrame([{
+        "File Name": st.session_state.get("extras", {}).get("file_name", ""), "Date": q.get("capture_date", ""),
+        "Site": q["site"], "Sex": q["sex"], "Weight": q["weight"], "VIE": q.get("vie_tag", ""),
+        "Tail Length": q["tail_length"], "Total Length": q["total_length"],
+        "Notes": st.session_state.get("extras", {}).get("notes", ""), "Model Verdict": res["verdict"],
+        "Best Candidate": res["best_candidate"], "P(recapture)": round(res["binary_probability"], 4),
+        "P(same animal)": round(res["pair_probability"], 4)}])
+    st.download_button(":material/download: Download this capture as CSV", rec.to_csv(index=False),
+                       file_name="capture_record.csv", mime="text/csv")
 
-            with log_tab:
-                candidate_ids = matches["Salamander ID"].tolist()
-                selected_id = st.selectbox(
-                    "Inspect full capture history for candidate ID:",
-                    candidate_ids,
-                    key="history-candidate-select",
-                )
-                animal_history = history_df[history_df["Salamander ID"] == selected_id].copy()
-                animal_history["_dt"] = pd.to_datetime(animal_history["t"], errors="coerce")
-                animal_history = animal_history.sort_values("_dt", ascending=False)
-                animal_history["Date"] = animal_history["_dt"].dt.strftime("%Y-%m-%d").fillna("Unknown")
+# -------------------------------------------------------------- MCP details
+with st.expander(":material/hub: How this talks to the model (MCP)"):
+    st.markdown(f"The app is an **MCP client**. It starts the **`{bridge.server_name}`** server over stdio and "
+                "calls its tools; only the server loads the model.")
+    st.dataframe(pd.DataFrame(bridge.tools).rename(columns=str.title), hide_index=True, width="stretch")
+    if bridge.trace:
+        st.caption("Recent tool calls")
+        st.dataframe(pd.DataFrame(bridge.trace).assign(arguments=lambda d: d["arguments"].map(str)),
+                     hide_index=True, width="stretch")
 
-                display_cols = [
-                    c
-                    for c in ["Date", "Site", "Sex", "Weight", "SVL", "Tail Length", "Total Length"]
-                    if c in animal_history.columns
-                ]
-                st.dataframe(animal_history[display_cols], width="stretch", hide_index=True)
-
-st.markdown(
-    '<div class="footer">CMPSC 445 Project &#10035; Salamander ID System &#10035; Made with Streamlit</div>',
-    unsafe_allow_html=True,
-)
+st.markdown('<div class="footer">CMPSC 445 · Salamander Match Finder · Streamlit + MCP</div>', unsafe_allow_html=True)
