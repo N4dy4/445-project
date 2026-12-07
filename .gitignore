@@ -18,3 +18,8 @@ __pycache__/
 # local-only
 .streamlit/secrets.toml
 .env
+
+# raw photo archive (large; dropped in by the user) and build scratch
+data/raw/*.zip
+data/raw/_embed_*
+data/raw/_photos_*

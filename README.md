@@ -7,8 +7,12 @@ probabilities, and the **top 3 (or 5) closest salamanders** on record.
 
 The model does the work. The frontend sends the raw capture to an **MCP server** that runs the notebook's
 trained binary and pairwise models, and only renders what comes back (verdict and its explanation, probabilities,
-ranked candidates, per-candidate differences, field evidence). The same server can be used from Claude Desktop,
-Claude Code, or any MCP host.
+ranked candidates, per-candidate differences, field evidence, and each candidate's reference photo). The same
+server can be used from Claude Desktop, Claude Code, or any MCP host.
+
+An **optional ResNet18 photo matcher** can be built from a photo archive (see "Photos" below). It is shipped
+**off by default for identification** because raw ResNet18 on these full-frame photos does not tell individuals
+apart; it is used to show each candidate's reference image and a reference-only similarity. See `docs/model_card.md`.
 
 ```
 notebooks/salamander.ipynb ──trains──▶ models/binary_plus_combined_matcher.joblib
@@ -95,6 +99,26 @@ objects, in a training env (`pip install -r requirements-train.txt`): `python sc
 The exported trees run in plain NumPy and match scikit-learn to 1e-16 (the joblib was pickled with scikit-learn
 1.6.1, which cannot be installed on Python 3.14).
 
+## Photos (optional ResNet18 matcher)
+
+Drop the photo archive (`*Salamander Photos*.zip`, images named `IMG_xxxx.JPG` under year folders) into `data/raw/`,
+then:
+
+```bash
+pip install -r requirements-photo.txt          # torch + torchvision + pillow (CPU is fine)
+python scripts/build_gallery.py --eval         # clean rotations, embed with ResNet18, write the gallery, report
+```
+
+This writes `models/export/photo_gallery.npz` (per-image 512-d embeddings) and one cleaned reference thumbnail per
+animal in `data/processed/gallery_images/`. Images are matched to captures by File Name and EXIF-rotated to upright
+before embedding ("some images are rotated" fix). With the gallery present, the app shows each candidate's reference
+photo and accepts an optional photo of the new capture; a sideways phone shot is matched at four rotations.
+
+On the current full-frame photos the raw ResNet18 embedding does **not** identify individuals (held-out photo-only
+top-1 ≈ 0; wrong animals are more similar than the right one), so `PHOTO_FUSION_WEIGHT` defaults to **0** and the
+photo never changes the verdict or ranking — it is a visual cross-check only. `docs/model_card.md` explains why and
+what (cropping / a fine-tuned or DINOv2 embedder) would make it work; `--eval` re-measures the right weight.
+
 ## Known limitations (for the model owner)
 
 - Identity retrieval from measurements alone is weak: on held-out animals the true animal is ranked first 3% of the time
@@ -118,15 +142,17 @@ src/salamander/        the model package
     trees.py           NumPy predictor for the exported gradient-boosting trees
     predictor.py       SalamanderModel: features -> both models -> verdict, candidates, summary
     evidence.py        optional VIE / date cross-checks (not model inputs)
+    photo.py           optional ResNet18 photo embedding + nearest-neighbour gallery
     server.py          MCP server (tools, resource, prompt)
     config.py          paths and constants
 notebooks/             salamander.ipynb: EDA, experiments and the final model training
 models/                trained artifacts: binary_plus_combined_matcher.joblib, export/ (what the app loads)
-data/raw/              source CSVs, never edited
-data/processed/        captures.csv, profiles.csv (rebuilt by scripts/export_model.py)
+    export/            binary_trees.npz, pair_trees.npz, meta.json, photo_gallery.npz
+data/raw/              source CSVs (never edited) + the *Salamander Photos*.zip archive (git-ignored)
+data/processed/        captures.csv, profiles.csv, gallery_images/ (reference thumbnails), photo_manifest.csv
 reports/metrics/       evaluation CSVs written by the notebook
 docs/                  model_card.md
-scripts/               export_model.py, check_notebook_parity.py
+scripts/               export_model.py, check_notebook_parity.py, build_gallery.py
 tests/                 test_predictor.py, fixtures/notebook_golden.json
 .streamlit/            theme (green / off-white / orange)
 ```

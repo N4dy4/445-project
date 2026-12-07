@@ -1,6 +1,7 @@
 # Training / export environment (notebooks/salamander.ipynb, scripts/export_model.py,
 # scripts/check_notebook_parity.py). The bundle was pickled with scikit-learn 1.6.1, so keep it pinned.
 -r requirements.txt
+-r requirements-photo.txt
 scikit-learn==1.6.1
 joblib
 matplotlib

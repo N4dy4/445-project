@@ -207,9 +207,48 @@ binary_threshold = bundle["threshold"]
 pair_threshold = bundle["pair_threshold"]
 ```
 
+## Photo matcher (ResNet18, optional)
+
+A frozen ImageNet-pretrained ResNet18 (classification head removed) embeds each photo into a 512-d vector;
+identity is scored by cosine similarity (nearest-neighbour). `scripts/build_gallery.py` builds
+`models/export/photo_gallery.npz` plus one reference thumbnail per animal in `data/processed/gallery_images/`.
+Photos are matched to captures by File Name (`IMG-0342` in the CSV == `IMG_0342.JPG` in the archive).
+
+**Cleaning.** Phone photos are stored landscape with an EXIF "Orientation" tag; 139 of 317 matched images are
+tagged 6/8 ("rotate to view"). `clean_image` applies the tag (the "some images are rotated" fix) before
+embedding, and query photos are additionally matched at four rotations (0/90/180/270), keeping the best.
+
+**Coverage.** Of 2,870 captures, 317 have a photo (252 animals; only 47 have >=2 photos). Archive photos from
+2026 have no capture row and are unused.
+
+**Does it help identification? No, not on these photos.** Held-out, leave-one-image-out among the 47 animals with
+>=2 photos, ranking the true animal:
+
+| Ranking of the true animal | top-1 | top-3 | median rank |
+|---|---|---|---|
+| pair model (measurements) | 0.036 | 0.089 | 34 |
+| photo only (ResNet18 NN) | 0.000 | 0.018 | 104 |
+
+The photo signal does not discriminate individuals: the true animal's best cosine (mean 0.81) is *lower* than the
+best wrong animal's (mean 0.92), because a frozen ImageNet ResNet18 on a full-frame photo encodes the scene (hand,
+tray, leaf litter), not the fine dorsal spot pattern. Three crops were tried; all gave top-1 ~ 0. An apparent
+fusion gain (`w>0` lifting top-1 to ~0.07) is an artifact of promoting *any* previously photographed animal, not
+of telling individuals apart, so it does not generalise.
+
+**Consequences in the app.** `PHOTO_FUSION_WEIGHT` defaults to **0**, so the photo never changes the ranking or the
+verdict. The photo is shown for reference only — each candidate's reference image plus the query-to-candidate
+cosine — so a human can eyeball the match. No absolute-cosine threshold drives the decision (wrong animals exceed
+any fixed value).
+
+**To make photos identify individuals** (future work, matching the notebook's later image experiments): detect and
+crop the salamander (e.g. rembg) to drop the background, embed the crop with a fine-grained / self-supervised model
+(DINOv2), and ideally fine-tune with a metric-learning loss on verified IDs. Then re-run
+`scripts/build_gallery.py --eval` to choose `PHOTO_FUSION_WEIGHT` once photo-only top-1 is competitive.
+
 ## Limitations
 
 - Morphometric identity retrieval is weak (see Retrieval). A strong pair score is evidence from the candidate history, not an identification.
+- The ResNet18 photo matcher does not identify individuals on full-frame photos (see Photo matcher); it ships off by default and only displays reference images.
 - Pairwise scores are uncalibrated; they are not probabilities of identity.
 - Candidate ranking changes as more salamanders are added.
 - `Recap` is a field flag; 45% of held-out captures disagree with "has an earlier record in this dataset", so the flag

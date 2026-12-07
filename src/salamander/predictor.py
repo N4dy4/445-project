@@ -23,8 +23,10 @@ import numpy as np
 import pandas as pd
 
 from . import evidence
-from .config import CAPTURES, EXPORT_DIR, PROFILES
+from .config import (CAPTURES, EXPORT_DIR, GALLERY_IMAGES, PHOTO_FUSION_WEIGHT, PHOTO_GALLERY,
+                     PHOTO_MANIFEST, PHOTO_MATCH_THRESHOLD, PROFILES)
 from .features import build_binary_features, build_pair_features
+from .photo import PhotoGallery
 from .trees import HGBTrees
 
 VERDICT_DETAIL = {
@@ -55,6 +57,14 @@ class SalamanderModel:
         self._cat_maps = [{c: i for i, c in enumerate(cats)} for cats in m["binary_categories"]]
         self._num_cols = m["binary_num_cols"]
         self._medians = np.array(m["binary_medians"], dtype=float)
+        # Optional ResNet18 photo gallery (built by scripts/build_gallery.py). None if photos weren't built.
+        self.photo_gallery = PhotoGallery.load(PHOTO_GALLERY)
+        self.photo_fusion_weight = PHOTO_FUSION_WEIGHT
+        self.photo_match_threshold = PHOTO_MATCH_THRESHOLD
+        self.photo_thumbs: dict[str, str] = {}
+        if PHOTO_MANIFEST.exists():
+            man = pd.read_csv(PHOTO_MANIFEST)
+            self.photo_thumbs = dict(zip(man["salamander_id"].astype(str), man["thumb"].astype(str)))
 
     # ----------------------------------------------- the two exported models
     def binary_proba(self, X: pd.DataFrame) -> np.ndarray:
@@ -104,6 +114,9 @@ class SalamanderModel:
             "decision_rule": "binary AND pairwise",
             "verdicts": VERDICT_DETAIL,
             "ranges": self.ranges(),
+            "photo_available": self.photo_gallery is not None,
+            "photo_animals": len(self.photo_gallery.animals) if self.photo_gallery else 0,
+            "photo_match_threshold": self.photo_match_threshold,
         }
 
     # -------------------------------------------------------------- features
@@ -131,10 +144,28 @@ class SalamanderModel:
     def vie_lookup(self, tag: str, site: str | None = None) -> dict:
         return evidence.vie_lookup(self.hist, tag, site)
 
+    # ------------------------------------------------------------- photo signal
+    def photo_scores(self, photo_path) -> tuple[dict[str, float] | None, str | None]:
+        """Best ResNet18 cosine similarity of the query photo to each animal that has gallery photos.
+
+        Returns (sim_by_animal, note). sim_by_animal is None when no gallery is built or torch is missing
+        (the matcher then falls back to measurements only, with the reason in note).
+        """
+        if self.photo_gallery is None:
+            return None, "No photo gallery is built; run scripts/build_gallery.py to enable photo matching."
+        from .photo import embed_query, torch_available
+        if not torch_available():
+            return None, "PyTorch is not installed, so the photo was ignored (measurements only)."
+        try:
+            vecs = embed_query(photo_path)
+        except Exception as e:  # unreadable upload, etc.
+            return None, f"Could not read the photo ({e}); used measurements only."
+        return self.photo_gallery.similarity_by_animal(vecs), None
+
     # ------------------------------------------------------------- inference
     def find_matches(self, site: str, sex: str, weight: float, tail: float,
                      total: float, k: int = 3, vie_tag: str | None = None,
-                     capture_date: str | None = None) -> dict:
+                     capture_date: str | None = None, photo_path: str | None = None) -> dict:
         self.validate(site, sex, weight, tail, total)
         vie_tag = evidence.clean_vie(vie_tag)
         cdate = evidence.parse_date(capture_date)
@@ -144,11 +175,34 @@ class SalamanderModel:
         p_binary = float(self.binary_proba(feats)[0])
         pair_p = self.pair_proba(self.pair_features_for(q))
 
-        order = np.argsort(-pair_p, kind="stable")[: max(1, int(k))]
+        # Photo signal (optional). photo_sim[i] is NaN for animals with no gallery photo.
+        n = len(self.profiles)
+        photo_sim = np.full(n, np.nan)
+        photo_note = None
+        photo_used = False
+        if photo_path is not None:
+            sim_by_animal, photo_note = self.photo_scores(photo_path)
+            if sim_by_animal is not None:
+                photo_used = True
+                ids = self.profiles["Salamander ID"].astype(str).to_numpy()
+                photo_sim = np.array([sim_by_animal.get(s, np.nan) for s in ids])
+
+        # Fusion / ranking score. Without a photo this is exactly the pair probability (ranking unchanged).
+        # With a photo: convex blend where a photo exists; animals we cannot photo-verify are down-weighted
+        # to (1 - w) * pair, so confirmed photo matches rise to the top.
+        w = self.photo_fusion_weight
+        if photo_used:
+            fused = np.where(np.isnan(photo_sim), (1 - w) * pair_p, (1 - w) * pair_p + w * photo_sim)
+        else:
+            fused = pair_p.astype(float)
+
+        order = np.argsort(-fused, kind="stable")[: max(1, int(k))]
         cands = []
         for rank, i in enumerate(order, start=1):
             r = self.profiles.iloc[i]
+            sid = str(r["Salamander ID"])
             cw, ct, ctl = float(r["Weight"]), float(r["Tail Length"]), float(r["Total Length"])
+            ps = None if np.isnan(photo_sim[i]) else float(photo_sim[i])
             cands.append({
                 "rank": rank,
                 "salamander_id": r["Salamander ID"],
@@ -158,12 +212,20 @@ class SalamanderModel:
                 "capture_count": int(r["capture_count"]),
                 "weight_range": [float(r["Weight_min"]), float(r["Weight_max"])],
                 "pair_probability": float(pair_p[i]),
+                "photo_similarity": ps,
+                "photo_match": bool(ps is not None and ps >= self.photo_match_threshold),
+                "fused_score": float(fused[i]),
+                "thumb": self.photo_thumbs.get(sid),
                 "site_match": bool(r["Site"] == site), "sex_match": bool(r["Sex"] == sex),
                 "delta": {"weight": cw - weight, "tail_length": ct - tail, "total_length": ctl - total},
             })
 
-        best = float(pair_p[order[0]])
-        verdict = self.decide(p_binary, best)
+        best_pair = float(pair_p[order[0]])
+        best_photo = float(np.nanmax(photo_sim)) if photo_used and not np.all(np.isnan(photo_sim)) else None
+        # Verdict stays on the binary + pair models. The photo only re-ranks candidates (when
+        # fusion_weight > 0) and is shown for reference: raw ResNet18 cosine on these full-frame
+        # photos does not discriminate individuals, so it must not drive the recapture decision.
+        verdict = self.decide(p_binary, best_pair)
         notes: list[dict] = []
         vie = None
         if vie_tag:
@@ -178,10 +240,15 @@ class SalamanderModel:
             "binary_probability": p_binary,
             "binary_threshold": self.threshold,
             "binary_recap": bool(p_binary >= self.threshold),
-            "pair_probability": best,
+            "pair_probability": best_pair,
             "pair_threshold": self.pair_threshold,
-            "strong_pair_match": bool(best >= self.pair_threshold),
-            "combined_score": p_binary * best,
+            "strong_pair_match": bool(best_pair >= self.pair_threshold),
+            "photo_used": photo_used,
+            "photo_available": self.photo_gallery is not None,
+            "photo_note": photo_note,
+            "photo_similarity": best_photo,          # reference only; see photo_note / model card
+            "fusion_weight": w if photo_used else 0.0,
+            "combined_score": p_binary * best_pair,
             "best_candidate": cands[0]["salamander_id"],
             "derived": {"svl": float(q["SVL"]), "tail_ratio": float(q["tail_ratio"]),
                         "condition": float(q["cond"]), "age_class": float(q["age_class"])},

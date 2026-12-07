@@ -110,6 +110,38 @@ def test_mcp_server_tools():
     assert direct["binary_probability"] == M.find_matches("Golf", "M", 14.8, 9.9, 17.4, 3)["binary_probability"]
 
 
+# --------------------------------------------------------------- photo matcher (torch-free parts)
+def test_clean_image_applies_exif_rotation():
+    """The 'some images are rotated' fix: EXIF orientation 6 must swap width/height on load."""
+    import io
+    from PIL import Image
+    from salamander.photo import clean_image
+    im = Image.new("RGB", (40, 20), "white")          # stored landscape
+    exif = im.getexif(); exif[274] = 6                 # tag 274 = Orientation, 6 = rotate for display
+    buf = io.BytesIO(); im.save(buf, "JPEG", exif=exif); buf.seek(0)
+    assert clean_image(Image.open(buf)).size == (20, 40)
+
+
+def test_photo_gallery_similarity():
+    from salamander.photo import PhotoGallery, _l2
+    emb = _l2(np.array([[1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=float))
+    g = PhotoGallery(emb, np.array(["A", "A", "B"], dtype=object))
+    q = _l2(np.array([[1, 0.05, 0]], dtype=float))     # closest to A's first vector
+    sim = g.similarity_by_animal(q)
+    assert set(sim) == {"A", "B"} and sim["A"] > sim["B"]
+    assert g.has("A") and not g.has("C")
+
+
+def test_find_matches_photo_fields_without_photo():
+    """Candidates carry a reference thumbnail; no query photo => photo path is cleanly off."""
+    out = M.find_matches("FieldPonds", "M", 18.3, 10.3, 18.8, 5)
+    assert out["photo_used"] is False and out["fusion_weight"] == 0.0
+    for c in out["candidates"]:
+        assert "photo_similarity" in c and "thumb" in c and c["photo_similarity"] is None
+    if M.photo_gallery is not None:                     # gallery shipped -> at least one thumbnail
+        assert out["photo_available"] and any(c["thumb"] for c in out["candidates"])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -11,6 +11,7 @@ dependencies = ["numpy>=2.0", "pandas>=2.3.3", "mcp>=1.9,<2"]
 
 [project.optional-dependencies]
 app = ["streamlit>=1.45"]
+photo = ["torch>=2.2", "torchvision>=0.17", "pillow>=10"]
 dev = ["pytest"]
 
 [project.scripts]

@@ -33,13 +33,18 @@ def model() -> SalamanderModel:
 @mcp.tool()
 def find_matches(site: str, sex: str, weight: float, tail_length: float,
                  total_length: float, top_k: int = 3, vie_tag: str | None = None,
-                 capture_date: str | None = None) -> dict:
+                 capture_date: str | None = None, photo_path: str | None = None) -> dict:
     """Score a new salamander capture against the history.
 
     Runs the binary recapture model and the pairwise identity model, applies the
     AND decision rule, and returns the verdict plus the top-k candidate animals.
     VIE tag and capture date are NOT model inputs (leakage). If given, they are only
     cross-checked against the record and returned under `field_evidence`.
+
+    If `photo_path` is given and a ResNet18 gallery is built, the photo is embedded and matched
+    against each candidate's reference photos; the photo similarity is fused with the pair model to
+    re-rank candidates and can satisfy the strong-match side of the verdict. Each candidate also
+    carries a `thumb` (relative path to its reference image) for display.
 
     Args:
         site: Survey site (AMIC, Bayfront, Burke, FieldPonds, Golf).
@@ -50,9 +55,10 @@ def find_matches(site: str, sex: str, weight: float, tail_length: float,
         top_k: Number of ranked candidates to return (1-10).
         vie_tag: Optional 4-letter VIE color tag, e.g. "PBBP".
         capture_date: Optional capture date, YYYY-MM-DD.
+        photo_path: Optional path to a photo of the new capture (ResNet18 nearest-neighbour matching).
     """
     return model().find_matches(site, sex, weight, tail_length, total_length,
-                                max(1, min(10, top_k)), vie_tag, capture_date)
+                                max(1, min(10, top_k)), vie_tag, capture_date, photo_path)
 
 
 @mcp.tool()

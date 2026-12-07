@@ -8,7 +8,9 @@ Run from the repo root:  streamlit run app/streamlit_app.py
 """
 from __future__ import annotations
 
+import base64
 import sys
+import tempfile
 from html import escape
 from pathlib import Path
 
@@ -21,6 +23,18 @@ if str(APP_DIR) not in sys.path:
 
 from mcp_client import MCPBridge, MCPError  # noqa: E402
 from styles import build_css, data_uri, hero_html  # noqa: E402
+
+PROCESSED = APP_DIR.parent / "data" / "processed"
+
+
+def thumb_uri(rel: str | None) -> str | None:
+    """Data URI for a candidate's reference photo (data/processed/gallery_images/...), or None."""
+    if not rel:
+        return None
+    p = PROCESSED / rel
+    if not p.exists():
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode()
 
 st.set_page_config(page_title="Salamander Match Finder", page_icon=":material/eco:", layout="wide")
 st.markdown(build_css(), unsafe_allow_html=True)
@@ -83,6 +97,13 @@ with st.form("capture_form"):
                                 help="Not used by the model; checked against each candidate's recorded dates.")
         file_in = o3.text_input("Photo / file name", placeholder="e.g. IMG-0342")
         notes_in = st.text_area("Notes", placeholder="e.g. broken tail", height=80)
+        photo_up = None
+        if summary.get("photo_available"):
+            photo_up = st.file_uploader(
+                "Photo of this capture (ResNet18 match)", type=["jpg", "jpeg", "png"],
+                help=("Matched against reference photos of candidate animals. Rotated phone photos are "
+                      "handled automatically. On full-frame photos the similarity is shown for reference "
+                      "only and does not change the verdict."))
     st.caption("Use the same units as the dataset. The optional fields never change the model's verdict.")
     submitted = st.form_submit_button(":material/search: Find matches")
 
@@ -97,7 +118,12 @@ if submitted:
             q["vie_tag"] = vie_in.strip().upper()
         if date_in:
             q["capture_date"] = date_in.isoformat()
-        extras = {"file_name": file_in.strip(), "notes": notes_in.strip()}
+        extras = {"file_name": file_in.strip(), "notes": notes_in.strip(), "photo_bytes": None}
+        if photo_up is not None:
+            extras["photo_bytes"] = photo_up.getvalue()
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=Path(photo_up.name).suffix or ".jpg")
+            tmp.write(photo_up.getvalue()); tmp.close()
+            q["photo_path"] = tmp.name
         try:
             with st.spinner("Asking the model…"):
                 st.session_state["result"] = call_tool("find_matches", q)
@@ -128,6 +154,18 @@ else:
     sub = res["verdict_detail"]
     st.markdown(f'<div class="verdict {cls}"><div class="v-dot">{icon}</div><div><div class="v-title">{title}</div>'
                 f'<div class="v-sub">{sub}</div></div></div>', unsafe_allow_html=True)
+
+    ex = st.session_state.get("extras", {})
+    if q.get("photo_path"):
+        pc1, pc2 = st.columns([1, 5])
+        if ex.get("photo_bytes"):
+            pc1.image(ex["photo_bytes"], caption="Your photo", width=110)
+        if res.get("photo_used"):
+            pc2.caption("Photo matched with ResNet18 and shown per candidate below. On full-frame photos this "
+                        "similarity does not reliably identify individuals, so it does not change the verdict or "
+                        "ranking — treat it as a visual cross-check. See the model card.")
+        elif res.get("photo_note"):
+            pc2.info(res["photo_note"])
 
     def gauge(value: float, thr: float, hot: bool) -> str:
         return (f'<div class="gauge"><div class="fill {"hot" if hot else ""}" style="width:{value*100:.1f}%"></div>'
@@ -166,21 +204,30 @@ else:
         for c in cands:
             best = c["rank"] == 1
             strong = c["pair_probability"] >= res["pair_threshold"]
+            ps = c.get("photo_similarity")
             chips = (' <span class="chip o">Best match</span>' if best else "") + \
                     (' <span class="chip g">Strong</span>' if strong else "") + \
                     (' <span class="chip o">VIE match</span>' if c.get("vie_match") else "")
             sex_l = "Male" if c["sex"] == "M" else "Female"
             date_line = f'<div class="meta">{escape(c["date_note"])}</div>' if c.get("date_note") else ""
+            uri = thumb_uri(c.get("thumb"))
+            img = (f'<img src="{uri}" style="width:72px;height:72px;object-fit:cover;border-radius:10px;'
+                   f'margin:0 10px 0 2px" alt="reference photo"/>') if uri else ""
+            photo_line = (f'<div class="meta">Photo similarity <b>{ps*100:.0f}%</b> '
+                          "<span style=\"opacity:.65\">(reference only)</span></div>") if ps is not None else ""
             st.markdown(
-                f'<div class="cand {"best" if best else ""}"><div class="rank">{c["rank"]}</div><div>'
+                f'<div class="cand {"best" if best else ""}"><div class="rank">{c["rank"]}</div>{img}<div>'
                 f'<div class="cid">{escape(c["salamander_id"])}{chips}</div>'
                 f'<div class="meta"><b>{escape(c["site"])}</b> · {sex_l} · {c["capture_count"]} capture{"s" if c["capture_count"] != 1 else ""} · last seen {escape(c["last_seen"])}</div>'
                 f'<div class="meta">Weight <b>{c["weight"]:.1f}</b> · Tail <b>{c["tail_length"]:.2f}</b> · Total <b>{c["total_length"]:.2f}</b></div>'
-                f'{date_line}'
+                f'{photo_line}{date_line}'
                 f'{gauge(c["pair_probability"], res["pair_threshold"], strong)}</div>'
                 f'<div class="score"><div class="n">{c["pair_probability"]*100:.0f}%</div><div class="l">same animal</div></div></div>',
                 unsafe_allow_html=True)
-        st.caption("Pairwise scores are uncalibrated model outputs and are evidence, not proof of identity.")
+        cap = "Pairwise scores are uncalibrated model outputs and are evidence, not proof of identity."
+        if any(c.get("thumb") for c in cands):
+            cap += " Photos are each animal's most recent reference image."
+        st.caption(cap)
 
     with t_cmp:
         rows = [{
