@@ -25,6 +25,12 @@ def test_find_matches_shape():
     ps = [c["pair_probability"] for c in out["candidates"]]
     assert ps == sorted(ps, reverse=True) and 0 <= out["binary_probability"] <= 1
 
+def test_dataset_spans_2020_to_2025():
+    summary = M.summary()
+    assert summary["year_min"] == 2020
+    assert summary["year_max"] == 2025
+    assert summary["total_captures"] > 2000
+
 def test_validation():
     for args in [("Nope", "M", 10, 8, 16), ("Golf", "X", 10, 8, 16), ("Golf", "M", 10, 16, 8)]:
         try: M.find_matches(*args); raise SystemExit("should fail")
@@ -44,4 +50,4 @@ def test_optional_fields():
     assert M.vie_lookup(vie)["exact_total"] >= 1
 
 if __name__ == "__main__":
-    test_rebuilt_features_match_bundle(); test_find_matches_shape(); test_validation(); test_optional_fields(); print("core tests passed")
+    test_rebuilt_features_match_bundle(); test_find_matches_shape(); test_dataset_spans_2020_to_2025(); test_validation(); test_optional_fields(); print("core tests passed")

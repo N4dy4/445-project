@@ -19,6 +19,116 @@ OUT.mkdir(exist_ok=True)
 b = joblib.load(ROOT / "model" / "binary_plus_combined_matcher.joblib")
 
 
+def refresh_full_dataset(bundle):
+    """Refresh captures and profiles from the 2020-2025 source CSV."""
+    source = ROOT / "data" / "SalamanderData2020-2025(Updated).csv"
+    hist = pd.read_csv(source)
+    hist["SVL"] = hist["SVL"].fillna(hist["Total Length"] - hist["Tail Length"])
+    hist["tail_ratio"] = hist["Tail Length"] / hist["Total Length"]
+    hist["cond"] = hist["Weight"] / hist["SVL"] ** 3
+    hist["w_per_len"] = hist["Weight"] / hist["Total Length"]
+    date_text = hist["Date"].astype(str).str.strip()
+    hist["Date_dt"] = pd.to_datetime(date_text, format="%d-%b-%y", errors="coerce")
+    missing_date = hist["Date_dt"].isna()
+    hist.loc[missing_date, "Date_dt"] = pd.to_datetime(
+        date_text[missing_date] + "-" + hist.loc[missing_date, "Year"].astype(int).astype(str),
+        format="%d-%b-%Y",
+        errors="coerce",
+    )
+    hist = hist.sort_values(["Salamander ID", "Date_dt", "File Name"]).reset_index(drop=True)
+
+    hist["Weight_missing"] = hist["Weight"].isna().astype(int)
+    hist["SVL_missing"] = hist["SVL"].isna().astype(int)
+    hist["Tail_missing"] = hist["Tail Length"].isna().astype(int)
+    hist["capture_missing_count"] = hist[["Weight_missing", "SVL_missing", "Tail_missing"]].sum(axis=1)
+
+    edges = {}
+    for sex in ("F", "M"):
+        svl = hist.loc[(hist["Sex"] == sex) & hist["SVL"].notna(), "SVL"]
+        edges[sex] = svl.quantile([1 / 3, 2 / 3]).to_numpy() if len(svl) else np.array([])
+    hist["age_class"] = hist.apply(
+        lambda r: float(np.digitize(r["SVL"], edges[r["Sex"]]))
+        if pd.notna(r["SVL"]) and r["Sex"] in edges and len(edges[r["Sex"]])
+        else np.nan,
+        axis=1,
+    )
+
+    ref = {}
+    for (site, sex), group in hist.groupby(["Site", "Sex"], dropna=True):
+        ref[(str(site), str(sex))] = {
+            c: group[c].dropna().to_numpy(dtype=float)
+            for c in ("Weight", "SVL", "Total Length", "Tail Length", "cond")
+        }
+
+    ref_cols = ("Weight", "SVL", "Total Length", "Tail Length", "cond")
+    for c in ref_cols:
+        vals = hist[c].dropna().to_numpy(dtype=float)
+        hist[f"{c}_z"] = np.nan
+        hist[f"{c}_pct"] = np.nan
+        z_col = f"{c}_z"
+        pct_col = f"{c}_pct"
+        for (site, sex), group in hist.groupby(["Site", "Sex"], dropna=True):
+            key = (str(site), str(sex))
+            a = np.asarray(ref[key][c], dtype=float)
+            if len(a) < 2:
+                continue
+            idx = group.index
+            hist.loc[idx, z_col] = (hist.loc[idx, c] - a.mean()) / a.std(ddof=1)
+            hist.loc[idx, pct_col] = [(a <= v + 1e-9).mean() if pd.notna(v) else np.nan
+                                       for v in hist.loc[idx, c]]
+
+    hist["Weight_log"] = np.log1p(hist["Weight"])
+    hist["SVL_log"] = np.log1p(hist["SVL"])
+    hist["Total_log"] = np.log1p(hist["Total Length"])
+    hist["Weight_SVL_ratio"] = hist["Weight"] / hist["SVL"]
+    hist["Tail_Total_ratio"] = hist["Tail Length"] / hist["Total Length"]
+
+    profiles = []
+    for salamander_id, group in hist.groupby("Salamander ID"):
+        group = group.sort_values("Date_dt")
+        latest = group.iloc[-1]
+        values = lambda c: group[c].dropna().to_numpy(dtype=float)
+        weight = values("Weight")
+        svl = values("SVL")
+        tail = values("Tail Length")
+        total = values("Total Length")
+
+        def trend(c):
+            x = np.arange(len(group), dtype=float)
+            y = group[c].to_numpy(dtype=float)
+            valid = np.isfinite(x) & np.isfinite(y)
+            return float(np.polyfit(x[valid], y[valid], 1)[0]) if valid.sum() >= 2 else 0.0
+
+        profiles.append({
+            "Salamander ID": salamander_id,
+            "Site": latest["Site"], "Sex": latest["Sex"],
+            "Weight": latest["Weight"], "SVL": latest["SVL"],
+            "Tail Length": latest["Tail Length"], "Total Length": latest["Total Length"],
+            "tail_ratio": latest["tail_ratio"], "cond": latest["cond"],
+            "Date": latest["Date"], "Year": int(latest["Year"]),
+            "capture_count": int(len(group)),
+            "Weight_median": float(np.median(weight)) if len(weight) else np.nan,
+            "Weight_min": float(weight.min()) if len(weight) else np.nan,
+            "Weight_max": float(weight.max()) if len(weight) else np.nan,
+            "SVL_median": float(np.median(svl)) if len(svl) else np.nan,
+            "SVL_min": float(svl.min()) if len(svl) else np.nan,
+            "SVL_max": float(svl.max()) if len(svl) else np.nan,
+            "Tail Length_median": float(np.median(tail)) if len(tail) else np.nan,
+            "Tail Length_min": float(tail.min()) if len(tail) else np.nan,
+            "Tail Length_max": float(tail.max()) if len(tail) else np.nan,
+            "Total Length_median": float(np.median(total)) if len(total) else np.nan,
+            "Total Length_min": float(total.min()) if len(total) else np.nan,
+            "Total Length_max": float(total.max()) if len(total) else np.nan,
+            "Weight_trend": trend("Weight"), "SVL_trend": trend("SVL"),
+        })
+
+    bundle["hist"] = hist
+    bundle["profiles"] = pd.DataFrame(profiles)
+    bundle["edges"] = edges
+    bundle["ref"] = ref
+    return hist
+
+
 def trees(clf):
     assert clf.is_categorical_ is None or not np.any(clf.is_categorical_), "categorical splits unsupported"
     ns = [p[0].nodes for p in clf._predictors]
@@ -40,6 +150,7 @@ imp = pre.named_transformers_["num"].named_steps["imputer"]
 for name, clf in [("binary", bin_clf), ("pair", b["pair_matcher"])]:
     np.savez_compressed(OUT / f"{name}_trees.npz", **trees(clf))
 
+h = refresh_full_dataset(b)
 b["profiles"].to_csv(OUT / "profiles.csv", index=False)
 b["hist"].to_csv(OUT / "hist.csv", index=False)
 meta = {

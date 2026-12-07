@@ -85,7 +85,6 @@ it must be a HistGradientBoosting model): `pip install scikit-learn==1.6.1 jobli
 ## Known limitations (for the model owner)
 
 - The notebook with `find_matches_combined` is not in the repo, so `src/salamander_core.py` **re-implements** feature building and pair features from the saved bundle. Features match the stored ones; pair-feature definitions (`capture_count_difference`, abs differences vs profile medians) are inferred. Dropping the original function into `src/` would let us swap it in.
-- The bundle's `profiles` / `hist` / `ref` cover **2020 only** (270 animals, 642 captures, 4 sites, no Burke) although the CSV spans 2020–2025. Candidates therefore come only from 2020.
 - Some animals have inconsistent Sex across captures, which lowers their pair scores.
 - Pair probabilities are uncalibrated; the AND rule has not been evaluated end to end.
 
