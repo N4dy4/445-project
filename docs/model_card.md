@@ -221,28 +221,35 @@ embedding, and query photos are additionally matched at four rotations (0/90/180
 **Coverage.** Of 2,870 captures, 317 have a photo (252 animals; only 47 have >=2 photos). Archive photos from
 2026 have no capture row and are unused.
 
-**Does it help identification? No, not on these photos.** Held-out, leave-one-image-out among the 47 animals with
->=2 photos, ranking the true animal:
+**Does it help identification? No.** We tried, and measured, several embedders and preprocessing steps.
+Leave-one-image-out among the 47 animals with >=2 photos, ranking the true animal among photographed animals,
+plus the same-vs-different-animal cosine AUC (0.5 = no signal):
 
-| Ranking of the true animal | top-1 | top-3 | median rank |
-|---|---|---|---|
-| pair model (measurements) | 0.036 | 0.089 | 34 |
-| photo only (ResNet18 NN) | 0.000 | 0.018 | 104 |
+| Embedder (preprocessing) | same/diff AUC | top-1 |
+|---|---|---|
+| ResNet18 (full frame) | 0.50 | 0.00 |
+| ResNet18 / ResNet50 / ConvNeXt-Tiny (background removed + cropped, 224) | ~0.52 | 0.00–0.02 |
+| ConvNeXt-Tiny (background removed, high-res 384) | 0.53 | 0.01 |
 
-The photo signal does not discriminate individuals: the true animal's best cosine (mean 0.81) is *lower* than the
-best wrong animal's (mean 0.92), because a frozen ImageNet ResNet18 on a full-frame photo encodes the scene (hand,
-tray, leaf litter), not the fine dorsal spot pattern. Three crops were tried; all gave top-1 ~ 0. An apparent
-fusion gain (`w>0` lifting top-1 to ~0.07) is an artifact of promoting *any* previously photographed animal, not
-of telling individuals apart, so it does not generalise.
+Same-animal photo pairs are **no more similar than random pairs**. A frozen ImageNet backbone encodes the scene
+(hand, tray, leaf litter) and coarse body shape, not the fine dorsal spot pattern, and cropping/background-removal
+(rembg) and higher resolution did not change this. DINOv2 — the self-supervised model most likely to help — could
+not be fetched in the build environment (its weights host is blocked), and there are too few photos per animal
+(median 1; only 47 animals with >=2) to fine-tune a metric model. So automatic photo identification is not viable
+on this dataset with available tools.
 
-**Consequences in the app.** `PHOTO_FUSION_WEIGHT` defaults to **0**, so the photo never changes the ranking or the
-verdict. The photo is shown for reference only — each candidate's reference image plus the query-to-candidate
-cosine — so a human can eyeball the match. No absolute-cosine threshold drives the decision (wrong animals exceed
-any fixed value).
+**What we do instead.** Photos are used for **human confirmation**, which is how wildlife photo-ID normally works:
+the app shows the uploaded photo beside each candidate's reference photo so the biologist compares the spot pattern
+by eye. `PHOTO_FUSION_WEIGHT` stays **0** — the photo never changes the ranking or the verdict. The embedding code
+(`photo.py`, `build_gallery.py --eval`) remains for future experiments.
 
-**To make photos identify individuals** (future work, matching the notebook's later image experiments): detect and
-crop the salamander (e.g. rembg) to drop the background, embed the crop with a fine-grained / self-supervised model
-(DINOv2), and ideally fine-tune with a metric-learning loss on verified IDs. Then re-run
+**Candidate restriction gives the real accuracy gain.** Every one of the 538 multi-capture animals was recorded at
+a single site, so recaptures never change site. Limiting candidates to the capture's own site (default) loses no
+true match, cuts the pool from ~790 to ~150, and, combined with preferring the same sex, roughly doubles top-3/top-5
+on held-out recaptures. This is the model-side change that actually improves the shortlist.
+
+**To make photos identify individuals** (future work): detect and crop the dorsal region, embed with DINOv2 (needs
+its weights host allow-listed) or a model fine-tuned with a metric-learning loss on verified IDs, then re-run
 `scripts/build_gallery.py --eval` to choose `PHOTO_FUSION_WEIGHT` once photo-only top-1 is competitive.
 
 ## Limitations

@@ -165,7 +165,8 @@ class SalamanderModel:
     # ------------------------------------------------------------- inference
     def find_matches(self, site: str, sex: str, weight: float, tail: float,
                      total: float, k: int = 3, vie_tag: str | None = None,
-                     capture_date: str | None = None, photo_path: str | None = None) -> dict:
+                     capture_date: str | None = None, photo_path: str | None = None,
+                     same_site_only: bool = True) -> dict:
         self.validate(site, sex, weight, tail, total)
         vie_tag = evidence.clean_vie(vie_tag)
         cdate = evidence.parse_date(capture_date)
@@ -175,8 +176,18 @@ class SalamanderModel:
         p_binary = float(self.binary_proba(feats)[0])
         pair_p = self.pair_proba(self.pair_features_for(q))
 
-        # Photo signal (optional). photo_sim[i] is NaN for animals with no gallery photo.
+        # Candidate pool. Recaptures are site-faithful: every multi-capture animal in this dataset was only ever
+        # seen at one site, so restricting candidates to the same site loses no true match and drops the pool
+        # from ~790 to ~150, which makes the shortlist far more relevant. Set same_site_only=False to search all.
         n = len(self.profiles)
+        site_pool = np.arange(n)
+        if same_site_only:
+            same = (self.profiles["Site"].astype(str).to_numpy() == str(site))
+            if same.any():
+                site_pool = np.where(same)[0]
+
+        # Photo signal (optional, experimental). Not shown in the app: on this dataset raw CNN embeddings do not
+        # discriminate individuals (same-vs-different AUC ~0.5; see docs/model_card.md), so fusion_weight is 0.
         photo_sim = np.full(n, np.nan)
         photo_note = None
         photo_used = False
@@ -187,16 +198,14 @@ class SalamanderModel:
                 ids = self.profiles["Salamander ID"].astype(str).to_numpy()
                 photo_sim = np.array([sim_by_animal.get(s, np.nan) for s in ids])
 
-        # Fusion / ranking score. Without a photo this is exactly the pair probability (ranking unchanged).
-        # With a photo: convex blend where a photo exists; animals we cannot photo-verify are down-weighted
-        # to (1 - w) * pair, so confirmed photo matches rise to the top.
         w = self.photo_fusion_weight
         if photo_used:
             fused = np.where(np.isnan(photo_sim), (1 - w) * pair_p, (1 - w) * pair_p + w * photo_sim)
         else:
             fused = pair_p.astype(float)
 
-        order = np.argsort(-fused, kind="stable")[: max(1, int(k))]
+        ranked = site_pool[np.argsort(-fused[site_pool], kind="stable")]
+        order = ranked[: max(1, int(k))]
         cands = []
         for rank, i in enumerate(order, start=1):
             r = self.profiles.iloc[i]
@@ -211,6 +220,8 @@ class SalamanderModel:
                 "last_seen": f"{r['Date']} {int(r['Year'])}",
                 "capture_count": int(r["capture_count"]),
                 "weight_range": [float(r["Weight_min"]), float(r["Weight_max"])],
+                "tail_range": [float(r["Tail Length_min"]), float(r["Tail Length_max"])],
+                "total_range": [float(r["Total Length_min"]), float(r["Total Length_max"])],
                 "pair_probability": float(pair_p[i]),
                 "photo_similarity": ps,
                 "photo_match": bool(ps is not None and ps >= self.photo_match_threshold),
@@ -220,12 +231,19 @@ class SalamanderModel:
                 "delta": {"weight": cw - weight, "tail_length": ct - tail, "total_length": ctl - total},
             })
 
-        best_pair = float(pair_p[order[0]])
-        best_photo = float(np.nanmax(photo_sim)) if photo_used and not np.all(np.isnan(photo_sim)) else None
+        best_pair = float(pair_p[order[0]]) if len(order) else 0.0
+        best_photo = float(np.nanmax(photo_sim[site_pool])) if photo_used and not np.all(np.isnan(photo_sim[site_pool])) else None
         # Verdict stays on the binary + pair models. The photo only re-ranks candidates (when
         # fusion_weight > 0) and is shown for reference: raw ResNet18 cosine on these full-frame
         # photos does not discriminate individuals, so it must not drive the recapture decision.
         verdict = self.decide(p_binary, best_pair)
+        # Plain-language strength of the best measurement match, for the biologist-facing UI.
+        if best_pair >= self.pair_threshold:
+            match_strength = "strong"
+        elif best_pair >= self.pair_threshold - 0.10:
+            match_strength = "moderate"
+        else:
+            match_strength = "weak"
         notes: list[dict] = []
         vie = None
         if vie_tag:
@@ -243,13 +261,17 @@ class SalamanderModel:
             "pair_probability": best_pair,
             "pair_threshold": self.pair_threshold,
             "strong_pair_match": bool(best_pair >= self.pair_threshold),
+            "match_strength": match_strength,
+            "site": site,
+            "same_site_only": bool(same_site_only),
+            "n_candidates_at_site": int(len(site_pool)),
             "photo_used": photo_used,
             "photo_available": self.photo_gallery is not None,
             "photo_note": photo_note,
             "photo_similarity": best_photo,          # reference only; see photo_note / model card
             "fusion_weight": w if photo_used else 0.0,
             "combined_score": p_binary * best_pair,
-            "best_candidate": cands[0]["salamander_id"],
+            "best_candidate": cands[0]["salamander_id"] if cands else None,
             "derived": {"svl": float(q["SVL"]), "tail_ratio": float(q["tail_ratio"]),
                         "condition": float(q["cond"]), "age_class": float(q["age_class"])},
             "candidates": cands,

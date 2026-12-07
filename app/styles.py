@@ -115,7 +115,7 @@ div[data-baseweb="tab-highlight"] {{ background:var(--orange) !important; height
 
 /* candidates */
 .cand {{ background:#fff; border:1px solid #E6E0CF; border-radius:26px; padding:1.1rem 1.3rem; margin-bottom:.9rem; box-shadow:var(--shadow);
-  display:grid; grid-template-columns:54px 1fr 130px; gap:1rem; align-items:center; }}
+  display:grid; grid-template-columns:54px auto 1fr; gap:1rem; align-items:center; }}
 .cand.best {{ border:2px solid var(--green); background:linear-gradient(180deg,#fff 0%,var(--mist) 220%); }}
 .cand .rank {{ width:46px; height:46px; border-radius:50%; background:var(--mist); color:var(--forest); font-weight:800; font-size:1.2rem; display:grid; place-items:center; }}
 .cand.best .rank {{ background:var(--green); color:#fff; }}
@@ -128,6 +128,19 @@ div[data-baseweb="tab-highlight"] {{ background:var(--orange) !important; height
 .cand .score .l {{ font-size:.72rem; color:var(--bark); text-transform:uppercase; letter-spacing:.05em; }}
 .cand .gauge {{ margin-top:.7rem; height:10px; }} .cand .gauge .tick {{ height:20px; top:-5px; }}
 @media (max-width:760px) {{ .cand {{ grid-template-columns:44px 1fr; }} .cand .score {{ grid-column:1 / -1; text-align:left; }} }}
+
+/* photo comparison + measurement range bars */
+.photo-ph {{ background:var(--mist); border:1.5px dashed var(--moss); border-radius:16px; color:var(--bark);
+  display:grid; place-items:center; text-align:center; min-height:160px; padding:1rem; font-size:.9rem; }}
+.photo-mini {{ width:72px; height:72px; border-radius:10px; background:var(--mist); color:var(--bark);
+  display:grid; place-items:center; font-size:.7rem; text-align:center; margin:0 10px 0 2px; }}
+.rb {{ margin-top:.85rem; }}
+.rb-top {{ display:flex; justify-content:space-between; font-size:.9rem; color:var(--ink); font-weight:600; }}
+.rb-val {{ font-weight:700; }} .rb-val.ok {{ color:var(--green); }} .rb-val.warn {{ color:#B5720A; }} .rb-val.bad {{ color:#B23B12; }}
+.rb-track {{ position:relative; height:14px; margin:.35rem 0 .2rem; background:var(--cream); border-radius:999px; }}
+.rb-band {{ position:absolute; top:0; height:14px; background:var(--mist); border:1px solid var(--moss); border-radius:999px; }}
+.rb-mark {{ position:absolute; top:-3px; width:4px; height:20px; background:var(--orange); border-radius:2px; transform:translateX(-2px); }}
+.rb-scale {{ font-size:.75rem; color:var(--bark); }}
 
 .evi ul {{ list-style:none; margin:.5rem 0 0; padding:0; }}
 .evi li {{ display:flex; gap:.6rem; padding:.35rem .7rem; border-radius:12px; margin-bottom:.3rem; font-size:.92rem; }}

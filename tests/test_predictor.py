@@ -133,13 +133,24 @@ def test_photo_gallery_similarity():
 
 
 def test_find_matches_photo_fields_without_photo():
-    """Candidates carry a reference thumbnail; no query photo => photo path is cleanly off."""
+    """Candidates carry a reference thumbnail and measurement ranges; no query photo => photo path is off."""
     out = M.find_matches("FieldPonds", "M", 18.3, 10.3, 18.8, 5)
     assert out["photo_used"] is False and out["fusion_weight"] == 0.0
     for c in out["candidates"]:
-        assert "photo_similarity" in c and "thumb" in c and c["photo_similarity"] is None
+        assert {"photo_similarity", "thumb", "weight_range", "tail_range", "total_range"} <= set(c)
+        assert c["photo_similarity"] is None
     if M.photo_gallery is not None:                     # gallery shipped -> at least one thumbnail
         assert out["photo_available"] and any(c["thumb"] for c in out["candidates"])
+
+
+def test_candidates_restricted_to_site():
+    """Default: candidates are the animal's own survey site (recaptures never change site in this data)."""
+    out = M.find_matches("FieldPonds", "M", 18.3, 10.3, 18.8, 5)
+    assert out["same_site_only"] and out["n_candidates_at_site"] > 0
+    assert all(c["site"] == "FieldPonds" for c in out["candidates"])
+    assert out["match_strength"] in {"strong", "moderate", "weak"}
+    wide = M.find_matches("FieldPonds", "M", 18.3, 10.3, 18.8, 5, same_site_only=False)
+    assert wide["n_candidates_at_site"] >= out["n_candidates_at_site"]
 
 
 if __name__ == "__main__":

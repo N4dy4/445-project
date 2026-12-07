@@ -1,18 +1,20 @@
 # Salamander Match Finder (CMPSC 445, Fall 2026)
 
-A Streamlit frontend for the salamander recapture project. Enter a new capture's
-**Site, Sex, Weight, Tail Length and Total Length**; the app returns a verdict
-(**likely recapture / likely new animal / needs review**), both model
-probabilities, and the **top 3 (or 5) closest salamanders** on record.
+A Streamlit frontend for the salamander recapture project, written for field/lab staff. Enter a new capture's
+**site, sex, weight, tail length and total length**; the app says in plain language whether it's a **returning**
+salamander, a **new** one, or **worth a closer look**, and shows the closest animals recorded **at that site**
+with their photos to compare by eye.
 
-The model does the work. The frontend sends the raw capture to an **MCP server** that runs the notebook's
-trained binary and pairwise models, and only renders what comes back (verdict and its explanation, probabilities,
-ranked candidates, per-candidate differences, field evidence, and each candidate's reference photo). The same
-server can be used from Claude Desktop, Claude Code, or any MCP host.
+The model does the work. The frontend sends the capture to an **MCP server** that runs the notebook's trained
+models and returns the result; the app only renders it (plain verdict, closest matches at the site, a simple
+measurement comparison, and each animal's reference photo). The same server works from Claude Desktop, Claude
+Code, or any MCP host.
 
-An **optional ResNet18 photo matcher** can be built from a photo archive (see "Photos" below). It is shipped
-**off by default for identification** because raw ResNet18 on these full-frame photos does not tell individuals
-apart; it is used to show each candidate's reference image and a reference-only similarity. See `docs/model_card.md`.
+**Identification is measurement-triage + human photo confirmation.** Candidates are restricted to the capture's
+own survey site (recaptures never change site in this data), which is the change that most improves the shortlist.
+Photos are shown side by side so a biologist confirms the dorsal spot pattern — the reliable ID step. An optional
+ResNet18 photo matcher can be built (see "Photos"), but automatic photo ID does **not** work on this dataset and
+is off by default; `docs/model_card.md` documents what we tried (ResNet/ConvNeXt, background removal, DINOv2) and why.
 
 ```
 notebooks/salamander.ipynb ──trains──▶ models/binary_plus_combined_matcher.joblib
@@ -109,20 +111,22 @@ pip install -r requirements-photo.txt          # torch + torchvision + pillow (C
 python scripts/build_gallery.py --eval         # clean rotations, embed with ResNet18, write the gallery, report
 ```
 
-This writes `models/export/photo_gallery.npz` (per-image 512-d embeddings) and one cleaned reference thumbnail per
-animal in `data/processed/gallery_images/`. Images are matched to captures by File Name and EXIF-rotated to upright
-before embedding ("some images are rotated" fix). With the gallery present, the app shows each candidate's reference
-photo and accepts an optional photo of the new capture; a sideways phone shot is matched at four rotations.
+This writes `models/export/photo_gallery.npz` (per-image embeddings) and one cleaned reference thumbnail per animal
+in `data/processed/gallery_images/`. Images are matched to captures by File Name and EXIF-rotated to upright
+("some images are rotated" fix). With the thumbnails present, the app shows each candidate's reference photo and,
+when you upload a photo of the new capture, puts the two side by side for a visual spot-pattern check.
 
-On the current full-frame photos the raw ResNet18 embedding does **not** identify individuals (held-out photo-only
-top-1 ≈ 0; wrong animals are more similar than the right one), so `PHOTO_FUSION_WEIGHT` defaults to **0** and the
-photo never changes the verdict or ranking — it is a visual cross-check only. `docs/model_card.md` explains why and
-what (cropping / a fine-tuned or DINOv2 embedder) would make it work; `--eval` re-measures the right weight.
+Automatic photo identification does **not** work on this dataset: same-animal photos are no more similar than
+random pairs with ResNet18/ResNet50/ConvNeXt, with or without background removal (rembg) and at high resolution,
+and DINOv2's weights could not be fetched in this build environment. So `PHOTO_FUSION_WEIGHT` defaults to **0** and
+the photo never changes the verdict or ranking — it is a human confirmation aid only. `docs/model_card.md` has the
+numbers and the path forward; `scripts/build_gallery.py --eval` re-measures if a better embedder is added.
 
 ## Known limitations (for the model owner)
 
-- Identity retrieval from measurements alone is weak: on held-out animals the true animal is ranked first 3% of the time
-  and in the top 10 for 17% (median rank 36 of ~530). The candidate list is a set of leads, not an identification.
+- Identity retrieval from measurements alone is weak: candidates are shortlisted, not identified. Restricting to the
+  same site (default) and preferring the same sex roughly doubles top-3/top-5, but the biologist confirms by photo.
+- Automatic photo ID is not viable here (see `docs/model_card.md`); photos are a human confirmation step.
 - The pair threshold (0.89) was chosen in the retrieval setting on the same held-out captures it is scored on, so the
   reported verdict rates are optimistic. About 40% of searches land in "needs review".
 - The notebook previously used a capture-count feature that leaked the answer and a date parser that dropped every
