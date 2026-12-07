@@ -1,6 +1,6 @@
 """Streamlit-side MCP client.
 
-Spawns mcp_server/salamander_server.py over stdio and keeps one session alive
+Spawns the model server (``python -m salamander.server``) over stdio and keeps one session alive
 on a background event loop, so Streamlit's synchronous reruns can call tools
 with `bridge.call("find_matches", {...})`.
 """
@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import re
 import sys
 import threading
 import time
@@ -19,7 +21,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = ROOT / "mcp_server" / "salamander_server.py"
+SRC = ROOT / "src"
 
 
 class MCPError(RuntimeError):
@@ -42,7 +44,8 @@ class MCPBridge:
 
     async def _connect(self) -> None:
         self._stack = AsyncExitStack()
-        params = StdioServerParameters(command=sys.executable, args=[str(SERVER)], cwd=str(ROOT))
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")]))}
+        params = StdioServerParameters(command=sys.executable, args=["-m", "salamander.server"], cwd=str(ROOT), env=env)
         read, write = await self._stack.enter_async_context(stdio_client(params))
         self._session = await self._stack.enter_async_context(ClientSession(read, write))
         init = await self._session.initialize()
@@ -63,6 +66,7 @@ class MCPBridge:
         res = await self._session.call_tool(name, args)
         if res.isError:
             msg = " ".join(getattr(c, "text", "") for c in res.content) or "tool error"
+            msg = re.sub(r"^Error executing tool \w+: ", "", msg)
             raise MCPError(msg)
         if getattr(res, "structuredContent", None):
             sc = res.structuredContent

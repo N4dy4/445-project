@@ -1,0 +1,98 @@
+"""Run:  python -m pytest tests   (or python tests/test_predictor.py)
+
+No scikit-learn needed. test_matches_notebook_golden checks the NumPy package against numbers produced by the
+notebook's own functions (tests/fixtures/notebook_golden.json, regenerate with scripts/check_notebook_parity.py).
+"""
+import json, sys, warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+warnings.filterwarnings("ignore")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from salamander.features import build_pair_features  # noqa: E402
+from salamander.predictor import SalamanderModel  # noqa: E402
+
+M = SalamanderModel()
+GOLDEN = json.loads((ROOT / "tests" / "fixtures" / "notebook_golden.json").read_text())
+
+
+def test_matches_notebook_golden():
+    for case in GOLDEN:
+        site, sex, weight, tail, total = case["input"]
+        X = M.build_query_features(site, sex, weight, tail, total)
+        for name, expected in case["features"].items():
+            got = X.iloc[0][name]
+            assert (pd.isna(got) and expected is None) or np.isclose(got, expected, rtol=1e-9, atol=1e-12), (name, got, expected)
+        assert abs(M.binary_proba(X)[0] - case["binary_probability"]) < 1e-9
+        cands = pd.DataFrame(case["candidates"])
+        PX = build_pair_features(X.iloc[0], cands, M.pair_features)
+        assert np.allclose(M.pair_proba(PX), case["pair_probabilities"], atol=1e-9)
+
+
+def test_find_matches_shape():
+    out = M.find_matches("FieldPonds", "M", 18.3, 10.3, 18.8, 3)
+    assert out["verdict"] in M.verdict_states and out["verdict_detail"] and len(out["candidates"]) == 3
+    ps = [c["pair_probability"] for c in out["candidates"]]
+    assert ps == sorted(ps, reverse=True) and 0 <= out["binary_probability"] <= 1
+    c = out["candidates"][0]
+    assert set(c["delta"]) == {"weight", "tail_length", "total_length"} and isinstance(c["site_match"], bool)
+
+
+def test_decision_rule():
+    lo, hi = M.threshold - 0.01, M.threshold + 0.01
+    plo, phi = M.pair_threshold - 0.01, M.pair_threshold + 0.01
+    assert M.decide(hi, phi) == "likely recapture"
+    assert M.decide(lo, plo) == "likely new animal"
+    assert M.decide(hi, plo) == M.decide(lo, phi) == "needs review"
+
+
+def test_dataset_spans_2020_to_2025():
+    summary = M.summary()
+    assert summary["year_min"] == 2020 and summary["year_max"] == 2025
+    assert summary["total_captures"] > 2000
+
+
+def test_validation():
+    for args in [("Nope", "M", 10, 8, 16), ("Golf", "X", 10, 8, 16), ("Golf", "M", 10, 16, 8)]:
+        try:
+            M.find_matches(*args)
+        except ValueError:
+            continue
+        raise AssertionError(f"should fail: {args}")
+
+
+def test_optional_fields():
+    base = M.find_matches("Golf", "M", 14.8, 9.9, 17.4, 3)
+    vie = M.hist.dropna(subset=["VIE"]).iloc[0]["VIE"]
+    out = M.find_matches("Golf", "M", 14.8, 9.9, 17.4, 3, vie_tag=vie.lower(), capture_date="2020-03-21")
+    # optional fields never change the model outputs
+    assert out["verdict"] == base["verdict"] and out["binary_probability"] == base["binary_probability"]
+    assert out["field_evidence"]["vie"]["tag"] == vie and out["field_evidence"]["notes"]
+    assert all("date_note" in c for c in out["candidates"])
+    for bad in [dict(vie_tag="ABC"), dict(vie_tag="AB1C"), dict(capture_date="not a date")]:
+        try:
+            M.find_matches("Golf", "M", 14.8, 9.9, 17.4, 3, **bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"should fail: {bad}")
+    assert M.vie_lookup(vie)["exact_total"] >= 1
+
+
+def test_mcp_server_tools():
+    """The server (what the frontend actually calls) exposes the model and returns the same numbers."""
+    import asyncio
+    from salamander import server
+    tools = {t.name for t in asyncio.run(server.mcp.list_tools())}
+    assert {"find_matches", "lookup_vie", "get_capture_history", "get_dataset_summary"} <= tools
+    direct = server.find_matches("Golf", "M", 14.8, 9.9, 17.4, 3)
+    assert direct["binary_probability"] == M.find_matches("Golf", "M", 14.8, 9.9, 17.4, 3)["binary_probability"]
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("all tests passed")

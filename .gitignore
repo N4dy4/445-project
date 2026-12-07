@@ -1,6 +1,20 @@
+# environments
 .venv/
-v/
+venv/
+env/
+
+# python
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+
+# notebooks / OS / editors
+.ipynb_checkpoints/
 .DS_Store
+.idea/
+.vscode/
+
+# local-only
 .streamlit/secrets.toml
+.env

@@ -1,7 +1,8 @@
 """Salamander Match Finder: Streamlit frontend.
 
-The UI never loads the model. It talks to the MCP server in
-mcp_server/salamander_server.py (spawned over stdio by app/mcp_client.py).
+The UI never loads or re-implements the model. It sends the raw capture to the MCP server
+(src/salamander/server.py, spawned over stdio by app/mcp_client.py) and renders what comes back:
+verdict, probabilities, ranked candidates, per-candidate deltas and field evidence.
 
 Run from the repo root:  streamlit run app/streamlit_app.py
 """
@@ -89,11 +90,7 @@ if submitted:
     missing = [n for n, v in [("Site", site), ("Sex", sex), ("Weight", weight), ("Tail length", tail), ("Total length", total)] if v is None]
     if missing:
         st.warning("Please fill in: " + ", ".join(missing))
-    elif total <= tail:
-        st.warning("Total length must be larger than tail length (body length = total − tail).")
-    elif vie_in.strip() and not (len(vie_in.strip()) == 4 and vie_in.strip().isalpha()):
-        st.warning("VIE tag must be 4 color letters, e.g. PBBP (or leave it blank).")
-    else:
+    else:  # value rules (total > tail, VIE format, known site/sex) are enforced by the model server
         q = {"site": site, "sex": sex, "weight": float(weight), "tail_length": float(tail),
              "total_length": float(total), "top_k": int(top_k)}
         if vie_in.strip():
@@ -122,15 +119,13 @@ if not res:
         "confidence, and the closest animals on record with their sighting history.</div></div>",
         unsafe_allow_html=True)
 else:
-    VERDICT = {
-        "likely recapture": ("recap", "✓", "Likely recapture",
-                             "Both models agree this animal has been caught before."),
-        "likely new animal": ("new", "+", "Likely a new animal",
-                              "Both models agree there is no strong match on record."),
-        "needs review": ("review", "!", "Needs review",
-                         "The models disagree. Check the VIE tag or photo before logging this animal."),
+    VERDICT = {  # presentation only; the wording of the explanation comes from the model server
+        "likely recapture": ("recap", "✓", "Likely recapture"),
+        "likely new animal": ("new", "+", "Likely a new animal"),
+        "needs review": ("review", "!", "Needs review"),
     }
-    cls, icon, title, sub = VERDICT[res["verdict"]]
+    cls, icon, title = VERDICT[res["verdict"]]
+    sub = res["verdict_detail"]
     st.markdown(f'<div class="verdict {cls}"><div class="v-dot">{icon}</div><div><div class="v-title">{title}</div>'
                 f'<div class="v-sub">{sub}</div></div></div>', unsafe_allow_html=True)
 
@@ -190,10 +185,10 @@ else:
     with t_cmp:
         rows = [{
             "Salamander": c["salamander_id"], "P(same animal)": round(c["pair_probability"] * 100, 1),
-            "Site match": "Yes" if c["site"] == q["site"] else "No", "Sex match": "Yes" if c["sex"] == q["sex"] else "No",
-            "Weight (Δ)": f'{c["weight"]:.1f} ({c["weight"] - q["weight"]:+.1f})',
-            "Tail (Δ)": f'{c["tail_length"]:.2f} ({c["tail_length"] - q["tail_length"]:+.2f})',
-            "Total (Δ)": f'{c["total_length"]:.2f} ({c["total_length"] - q["total_length"]:+.2f})',
+            "Site match": "Yes" if c["site_match"] else "No", "Sex match": "Yes" if c["sex_match"] else "No",
+            "Weight (Δ)": f'{c["weight"]:.1f} ({c["delta"]["weight"]:+.1f})',
+            "Tail (Δ)": f'{c["tail_length"]:.2f} ({c["delta"]["tail_length"]:+.2f})',
+            "Total (Δ)": f'{c["total_length"]:.2f} ({c["delta"]["total_length"]:+.2f})',
         } for c in cands]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         d = res["derived"]

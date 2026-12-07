@@ -35,7 +35,7 @@ The pairwise and binary components have separate thresholds. Neither probability
 
 ## Workflow
 
-1. Read `SalamanderData2020-2025(Updated).csv`.
+1. Read `data/raw/salamander_captures_2020-2025.csv`.
 2. Rebuild missing SVL values as `Total Length - Tail Length`.
 3. Derive morphometric features, including tail ratio and body condition.
 4. Split animals into group-held-out training and test sets.
@@ -68,7 +68,7 @@ The pairwise and binary components have separate thresholds. Neither probability
 
 ## Training
 
-- Data: `data/SalamanderData2020-2025(Updated).csv`
+- Data: `data/raw/salamander_captures_2020-2025.csv`
 - Binary target: `Recap`
 - Split: three 80/20 salamander-group-held-out rounds
 - Binary candidate models: HistGradientBoosting, logistic regression, and Extra Trees
@@ -155,14 +155,14 @@ The combined AND rule treats agreement as stronger evidence and disagreement as 
 
 ## Files
 
-- `binary_plus_combined_matcher.joblib`: binary model, pairwise model, profiles, feature lists, thresholds, and references
-- `pairwise_salamander_matcher.joblib`: pairwise model and pair features
-- `binary_evaluation.csv`: three-round binary evaluation
-- `binary_plus_combined_matcher.joblib` and `binary_evaluation.csv` are the primary project artifacts
+- `models/binary_plus_combined_matcher.joblib`: binary model, pairwise model, profiles, feature lists, thresholds, and references (written by `notebooks/salamander.ipynb`)
+- `models/export/`: the same models as NumPy/JSON for the app (made by `scripts/export_model.py`)
+- `reports/metrics/binary_evaluation.csv`: three-round binary evaluation
+- `reports/metrics/and_rule_threshold_grid.csv`: AND-rule threshold grid
 
 ```python
 import joblib
-bundle = joblib.load("binary_plus_combined_matcher.joblib")
+bundle = joblib.load("models/binary_plus_combined_matcher.joblib")
 
 binary_model = bundle["model"]
 pair_matcher = bundle["pair_matcher"]

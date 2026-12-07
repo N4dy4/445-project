@@ -1,5 +1,5 @@
-# Works on Python 3.10 - 3.14. No scikit-learn needed: the model is exported to
-# model/export/ (see scripts/export_model.py).
+# Runtime for the app + MCP server. Works on Python 3.10 - 3.14, no scikit-learn needed:
+# the trained model is exported to models/export/ (see scripts/export_model.py).
 streamlit>=1.45
 pandas>=2.3.3
 numpy>=2.0

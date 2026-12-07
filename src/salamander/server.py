@@ -1,6 +1,6 @@
 """MCP server for the salamander recapture model.
 
-Run standalone (stdio transport):   python mcp_server/salamander_server.py
+Run standalone (stdio transport):   python -m salamander.server      (with src/ on PYTHONPATH, or pip install -e .)
 The Streamlit app spawns it automatically through app/mcp_client.py, and any
 other MCP host (Claude Desktop, Claude Code, MCP Inspector) can use it too.
 
@@ -10,16 +10,14 @@ Prompts    review_capture           (how an LLM host should interpret a result)
 """
 from __future__ import annotations
 
-import sys
 import warnings
-from pathlib import Path
 
 warnings.filterwarnings("ignore")  # stdout is the protocol channel; keep it clean
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
-from salamander_core import SalamanderModel  # noqa: E402
+
+from .config import MODEL_CARD  # noqa: E402
+from .predictor import SalamanderModel  # noqa: E402
 
 mcp = FastMCP("salamander-matcher")
 _model: SalamanderModel | None = None
@@ -78,7 +76,7 @@ def get_dataset_summary() -> dict:
 @mcp.resource("salamander://model/card")
 def model_card() -> str:
     """The model README (architecture, inputs, metrics, limitations)."""
-    return (ROOT / "model" / "README.md").read_text(encoding="utf-8")
+    return MODEL_CARD.read_text(encoding="utf-8")
 
 
 @mcp.prompt()
@@ -93,5 +91,9 @@ def review_capture(site: str, sex: str, weight: float, tail_length: float, total
     )
 
 
-if __name__ == "__main__":
+def main() -> None:
     mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
