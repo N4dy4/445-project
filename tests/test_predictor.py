@@ -81,6 +81,25 @@ def test_optional_fields():
     assert M.vie_lookup(vie)["exact_total"] >= 1
 
 
+def test_pair_score_not_driven_by_capture_count():
+    """Regression: an earlier pair model scored candidates by their capture count (label leakage)."""
+    from salamander.features import build_pair_features
+    q = M.build_query_features("Golf", "M", 14.8, 9.9, 17.4).iloc[0]
+    p = M.pair_proba(build_pair_features(q, M.profiles, M.pair_features))
+    by_count = pd.Series(p).groupby(M.profiles["capture_count"].clip(upper=6).to_numpy()).mean()
+    assert by_count.max() < 3 * by_count.min(), by_count.to_dict()
+    assert "capture_count_difference" not in M.pair_features
+
+
+def test_verdicts_can_be_new():
+    """With thresholds tuned for the real roster, 'likely new animal' must be reachable."""
+    verdicts = set()
+    for _, r in M.hist.dropna(subset=["Weight", "Tail Length", "Total Length"]).sample(150, random_state=3).iterrows():
+        if r["Total Length"] > r["Tail Length"]:
+            verdicts.add(M.find_matches(r["Site"], r["Sex"], r["Weight"], r["Tail Length"], r["Total Length"], 1)["verdict"])
+    assert "likely new animal" in verdicts and "likely recapture" in verdicts
+
+
 def test_mcp_server_tools():
     """The server (what the frontend actually calls) exposes the model and returns the same numbers."""
     import asyncio

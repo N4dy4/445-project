@@ -59,7 +59,7 @@ Claude Desktop (`claude_desktop_config.json`):
 
 1. `find_matches` builds the model's engineered features (SVL, tail ratio, body condition, z-scores and percentiles against the site/sex reference, age class, logs).
 2. The **binary** model gives P(recapture); the **pairwise** model gives P(same animal) against every known profile.
-3. Verdict: binary ≥ 0.58 **and** best pair ≥ 0.75 → likely recapture; both below → likely new; otherwise needs review.
+3. Verdict: binary ≥ 0.58 **and** best pair ≥ 0.89 → likely recapture; both below → likely new; otherwise needs review.
 
 ## Optional fields
 
@@ -85,8 +85,8 @@ objects, in a training env (`pip install -r requirements-train.txt`): `python sc
 
 ## Retraining and re-exporting
 
-1. Run `notebooks/salamander.ipynb` (the final-model cell writes `models/binary_plus_combined_matcher.joblib` and
-   `reports/metrics/*.csv`).
+1. Run `notebooks/salamander.ipynb` (the final-model cell and the threshold cell after it write `models/binary_plus_combined_matcher.joblib` and
+   `reports/metrics/*.csv`; about 3 minutes).
 2. `python scripts/export_model.py` in an env with `scikit-learn==1.6.1` (or whichever version made the joblib).
    It writes `models/export/` (trees, thresholds, training-time reference distributions) and rebuilds
    `data/processed/` (cleaned captures and per-animal profiles) from `data/raw/`.
@@ -97,15 +97,14 @@ The exported trees run in plain NumPy and match scikit-learn to 1e-16 (the jobli
 
 ## Known limitations (for the model owner)
 
-- The shipped bundle was trained on the **2020 captures only** (642 rows). The candidate pool and the history shown in
-  the app cover 2020–2025, so newer animals can be matched but the models have not seen them. Re-run the notebook on
-  the full CSV to retrain.
-- The notebook's `predict_combined_recapture` uses an **OR** rule, while the shipped bundle, the model card and the
-  app use **AND with a needs-review band**. The app follows the bundle (`decision_rule: binary_and_pairwise`).
-- The notebook cell that saves `binary_plus_combined_matcher.joblib` for the app is the "COMPLETE CELL" (tuning). The
-  "Faster complete cell" saves a different schema, so it now writes `*_fast.joblib` to avoid overwriting the app model.
+- Identity retrieval from measurements alone is weak: on held-out animals the true animal is ranked first 3% of the time
+  and in the top 10 for 17% (median rank 36 of ~530). The candidate list is a set of leads, not an identification.
+- The pair threshold (0.89) was chosen in the retrieval setting on the same held-out captures it is scored on, so the
+  reported verdict rates are optimistic. About 40% of searches land in "needs review".
+- The notebook previously used a capture-count feature that leaked the answer and a date parser that dropped every
+  capture after 2020; both are fixed (see `docs/model_card.md`).
+- The notebook's "Faster complete cell" saves a different schema, so it writes `*_fast.joblib` to avoid overwriting the app model.
 - Some animals have inconsistent Sex across captures, which lowers their pair scores.
-- Pair probabilities are uncalibrated; the AND rule has not been evaluated end to end.
 - VIE tags and capture dates are never model inputs (they would leak identity); they are cross-checked as evidence only.
 
 See `docs/model_card.md` for metrics and limitations.

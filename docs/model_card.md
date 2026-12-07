@@ -35,17 +35,17 @@ The pairwise and binary components have separate thresholds. Neither probability
 
 ## Workflow
 
-1. Read `data/raw/salamander_captures_2020-2025.csv`.
-2. Rebuild missing SVL values as `Total Length - Tail Length`.
+1. Read `data/raw/salamander_captures_2020-2025.csv` (dates are `10-Mar` in 2020 and `12-Mar-21` afterwards; both are parsed).
+2. Blank impossible Total Length values (for example 5562) and rebuild SVL / Total Length from each other.
 3. Derive morphometric features, including tail ratio and body condition.
 4. Split animals into group-held-out training and test sets.
 5. Tune the binary classifier across three random rounds.
 6. Build positive and negative capture pairs for the pairwise matcher.
 7. Select the pairwise model by out-of-fold AUC, PR-AUC, and macro F1.
-8. Validate identity ranking with earlier captures only.
-9. Refit the selected models on the available training data.
-10. Save the combined artifact and CSV evaluation report.
-11. Present records as recapture, new, or needs-review according to the AND rule.
+8. Replay held-out captures against the roster as it stood on each date (only earlier captures) to measure retrieval
+   and to choose the pair threshold for the AND rule.
+9. Refit the selected models on all training data and save the combined bundle plus CSV reports.
+10. Present records as recapture, new, or needs-review according to the AND rule.
 
 ## Inputs
 
@@ -68,14 +68,21 @@ The pairwise and binary components have separate thresholds. Neither probability
 
 ## Training
 
-- Data: `data/raw/salamander_captures_2020-2025.csv`
+- Data: `data/raw/salamander_captures_2020-2025.csv` (2,870 captures; 2,842 usable for pairs, 788 animals)
 - Binary target: `Recap`
 - Split: three 80/20 salamander-group-held-out rounds
 - Binary candidate models: HistGradientBoosting, logistic regression, and Extra Trees
 - Pairwise target: `same animal = 1`, `different animal = 0`
+- Pairwise rows: 18,486 (2,054 same-animal, 16,432 different-animal; 8 sampled negatives per positive; 538 query animals)
 - Pairwise candidate models: logistic regression and HistGradientBoosting
-- Pair profile: median measurements, observed ranges, capture count, and growth trend
-- Evaluation: five-fold grouped out-of-fold predictions for model selection
+- Pair profile: median measurements, observed ranges, and growth trend of the candidate's earlier captures
+- Evaluation: five-fold grouped out-of-fold predictions for model selection, then a held-out retrieval replay (below)
+
+**No capture-count feature.** An earlier version included `capture_count_difference`. In training, a query's capture
+number came from the true animal's own history, so a difference of exactly 1 marked every same-animal pair (label
+leakage), and at prediction time the count is unknown. The model ended up scoring candidates mostly by how many times
+they had been captured, reported an inflated pair AUC of 0.92, and rated a "strong match" for nearly every search.
+The feature is removed and the notebook checks that pair scores are roughly flat across candidate capture counts.
 
 ## Outputs
 
@@ -111,47 +118,76 @@ The AND rule is intentionally conservative. It is less likely to label an animal
 
 ### Binary recapture model
 
-Best round: Round 1.
+Best round: Round 1 (`HistGradientBoostingClassifier`, `learning_rate=0.03`, `max_iter=500`, `max_depth=3`,
+`min_samples_leaf=20`, `l2_regularization=10`).
 
 | Metric | Value |
 |---|---|
 | Test rows | 699 |
 | Test unique animals | 158 |
-| AUC | 0.761976 |
-| PR-AUC | 0.669487 |
-| Macro F1 | 0.682791 |
-| Accuracy | 0.706724 |
-| Recapture recall | 0.539286 |
-| Recapture precision | 0.665198 |
+| AUC | 0.7607 |
+| PR-AUC | 0.6745 |
+| Macro F1 | 0.6851 |
+| Accuracy | 0.7082 |
+| Recapture recall | 0.5464 |
+| Recapture precision | 0.6652 |
 | Threshold | 0.58 |
-| True new / TN | 343 |
-| False recapture / FP | 76 |
-| False new / FN | 129 |
-| True recapture / TP | 151 |
-
-Best binary model: `HistGradientBoostingClassifier` with `learning_rate=0.03`, `max_iter=500`, `max_depth=3`, `min_samples_leaf=20`, and `l2_regularization=10`.
+| True new / TN | 342 |
+| False recapture / FP | 77 |
+| False new / FN | 127 |
+| True recapture / TP | 153 |
 
 ### Pairwise identity model
 
-The pairwise training set contains 3,348 rows: 372 same-animal pairs and 2,976 different-animal pairs. It contains 173 unique query animals.
+Selected model: HistGradientBoosting, depth 3. Five-fold grouped out-of-fold, on 1 same-animal : 8 different-animal pairs:
 
 | Metric | Value |
 |---|---|
-| Selected model | HistGradientBoosting, depth 3 |
-| Pair AUC | 0.9219 |
-| Pair PR-AUC | 0.5791 |
-| Pair macro F1 | 0.7327 |
-| Pair threshold | 0.75 |
+| Pair AUC | 0.7672 |
+| Pair PR-AUC | 0.3064 |
+| Pair macro F1 | 0.6141 |
+| Threshold tuned at 1:8 | 0.65 (not used; see below) |
 
-These pairwise metrics indicate strong ranking information, but PR-AUC and macro F1 are more meaningful here than pair accuracy alone.
+### Retrieval, the way the app uses it
+
+20% of animals (158) are held out and both models are retrained without them. Each of their 679 captures is then
+searched against every animal on record **at that date** (median roster about 530 animals). 523 of those captures have an
+earlier record of the same animal.
+
+| Metric | Value |
+|---|---|
+| True animal ranked 1st | 3.4% |
+| ... in the top 3 | 6.9% |
+| ... in the top 10 | 17.0% |
+| Median rank of the true animal | 36 |
+| AUC of binary probability vs `Recap` | 0.756 |
+| AUC of best pair probability vs `Recap` | 0.675 |
+
+Body measurements alone only weakly identify an individual: the pair model finds the right animal far more often than
+chance (top 10 is about 9x chance) but not often enough to name it. Treat the candidate list as leads to check against the
+VIE tag or photo.
+
+### Combined AND rule
+
+A threshold tuned at 1:8 says "strong match" for about 95% of searches against a roster of hundreds, which made
+"likely new animal" nearly impossible. The pair threshold is therefore chosen in the retrieval setting above, with the
+binary threshold fixed at 0.58, by macro F1 against the `Recap` flag (`reports/metrics/and_rule_threshold_grid.csv`).
+
+| Pair threshold | Likely recapture | Likely new | Needs review | Recapture precision | New precision | Macro F1 |
+|---|---|---|---|---|---|---|
+| 0.65 (old) | 33.6% | 4.7% | 61.7% | 0.70 | 1.00 | 0.699 |
+| 0.75 | 33.3% | 7.5% | 59.2% | 0.70 | 0.92 | 0.699 |
+| **0.89 (used)** | 29.9% | 28.7% | 41.4% | 0.74 | 0.85 | 0.704 |
+
+Macro F1 is nearly flat between 0.75 and 0.90, so 0.89 is chosen mainly because it is the first threshold where
+"likely new animal" is a usable verdict. The threshold was selected and scored on the same held-out captures, so treat
+these rates as optimistic.
 
 ### Interpretation
 
-The binary model is a moderate baseline. It has 70.67% test accuracy and 0.6695 test PR-AUC, but misses 129 recaptures.
-
-The pairwise model provides strong same-versus-different pair discrimination with 0.9219 AUC, while its 0.5791 PR-AUC is lower than the previous estimate and should be reported accurately. It should be reported as a paired candidate-evidence model, not as a replacement for the binary recapture model.
-
-The combined AND rule treats agreement as stronger evidence and disagreement as uncertainty. This rule has not yet been evaluated end-to-end on held-out recapture labels, so its own precision, recall, and needs-review rate should not be inferred from the individual model metrics.
+The binary model is a moderate baseline (70.8% test accuracy, 0.6745 PR-AUC) and misses 127 recaptures. The pair model is
+a weak retrieval signal. The AND rule treats agreement as stronger evidence and disagreement as uncertainty, and about
+40% of searches land in "needs review".
 
 ## Files
 
@@ -173,7 +209,10 @@ pair_threshold = bundle["pair_threshold"]
 
 ## Limitations
 
-- Pairwise scores require calibration before being reported as true probabilities.
-- A strong pairwise match should be interpreted as evidence from the existing candidate history.
-- Candidate ranking can change as more salamanders are added.
+- Morphometric identity retrieval is weak (see Retrieval). A strong pair score is evidence from the candidate history, not an identification.
+- Pairwise scores are uncalibrated; they are not probabilities of identity.
+- Candidate ranking changes as more salamanders are added.
+- `Recap` is a field flag; 45% of held-out captures disagree with "has an earlier record in this dataset", so the flag
+  and the roster do not describe exactly the same thing.
 - VIE is excluded on purpose, so morphometric similarity cannot fully replace a unique tag or photograph.
+- One raw row (FP4-17) has Total Length equal to Tail Length, which is a data-entry error; it is kept in the data.

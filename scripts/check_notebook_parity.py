@@ -34,10 +34,16 @@ def notebook_functions() -> str:
     return "\n\n".join(funcs[n] for n in NEEDED)
 
 
+def _usable(hist: pd.DataFrame) -> pd.DataFrame:
+    """Captures a user could enter (the app rejects total <= tail; one raw row has Total == Tail)."""
+    h = hist.dropna(subset=["Weight", "Tail Length", "Total Length"])
+    return h[(h["Total Length"] > h["Tail Length"]) & (h["Weight"] > 0)]
+
+
 def write_golden(g: dict, b: dict, n: int = 25) -> None:
     """Notebook outputs for fixed inputs: binary features + probability, and pair probabilities for 8 candidates."""
     out = []   # candidates are stored with exact floats: tree splits can sit on a rounding boundary
-    rows = b["hist"].dropna(subset=["Weight", "Tail Length", "Total Length"]).sample(n, random_state=7)
+    rows = _usable(b["hist"]).sample(n, random_state=7)
     for _, r in rows.iterrows():
         a = (r["Site"], r["Sex"], float(r["Weight"]), float(r["Tail Length"]), float(r["Total Length"]))
         X = g["make_binary_row"](*a)
@@ -65,7 +71,7 @@ def main(n_cases: int = 100) -> None:
 
     M = SalamanderModel()
     M.profiles = b["profiles"].reset_index(drop=True)     # same candidate pool as the notebook
-    cases = b["hist"].dropna(subset=["Weight", "Tail Length", "Total Length"]).sample(n_cases, random_state=1)
+    cases = _usable(b["hist"]).sample(n_cases, random_state=1)
     d_bin = d_pair = 0.0
     same_best = 0
     for _, r in cases.iterrows():
