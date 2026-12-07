@@ -30,11 +30,23 @@ st.set_page_config(page_title="Salamander Match Finder", page_icon=":material/ec
 st.markdown(build_css(), unsafe_allow_html=True)
 
 
-def thumb_uri(rel: str | None) -> str | None:
+def thumb_bytes(rel: str | None) -> bytes | None:
     if not rel:
         return None
     p = PROCESSED / rel
-    return "data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode() if p.exists() else None
+    return p.read_bytes() if p.exists() else None
+
+
+def thumb_uri(rel: str | None) -> str | None:
+    image = thumb_bytes(rel)
+    return "data:image/jpeg;base64," + base64.b64encode(image).decode() if image else None
+
+
+@st.dialog("Compare back patterns", width="large")
+def show_photo_comparison(capture_photo: bytes, match_photo: bytes, match_id: str) -> None:
+    capture, match = st.columns(2)
+    capture.image(capture_photo, caption="This capture", use_container_width=True)
+    match.image(match_photo, caption=f"Closest match · {match_id}", use_container_width=True)
 
 
 # --------------------------------------------------------------------- MCP
@@ -163,21 +175,28 @@ st.markdown(f'<div class="verdict {cls}"><div class="v-dot">{icon}</div><div><di
 if best:
     st.markdown("#### Compare the back patterns")
     cc = st.columns([1, 1, 2])
-    if ex.get("photo_bytes"):
-        cc[0].image(ex["photo_bytes"], caption="This capture", use_container_width=True)
+    capture_photo = ex.get("photo_bytes")
+    if capture_photo:
+        cc[0].image(capture_photo, caption="This capture", use_container_width=True)
     else:
         cc[0].markdown('<div class="photo-ph">No photo uploaded</div>', unsafe_allow_html=True)
-    buri = thumb_uri(best.get("thumb"))
-    if buri:
-        cc[1].markdown(f'<img src="{buri}" style="width:100%;border-radius:12px" alt="closest match"/>'
-                       f'<div class="meta" style="text-align:center">Closest match · {escape(best["salamander_id"])}</div>',
-                       unsafe_allow_html=True)
+    bphoto = thumb_bytes(best.get("thumb"))
+    if bphoto:
+        cc[1].image(bphoto, caption=f"Closest match · {best['salamander_id']}", use_container_width=True)
     else:
         cc[1].markdown('<div class="photo-ph">No photo on file<br>for the closest match</div>', unsafe_allow_html=True)
     tip = ("Look at the yellow spot pattern on the back — it stays the same for life. If the two patterns match, "
            "it&rsquo;s the same animal; if not, log it as new.")
     cc[2].markdown(f'<div class="card"><div class="k">How to decide</div>'
                    f'<div class="meta" style="font-size:15px">{tip}</div></div>', unsafe_allow_html=True)
+    cc[2].markdown('<div style="height:0.5rem"></div>', unsafe_allow_html=True)
+    if capture_photo and bphoto:
+        if cc[2].button("Compare photos side by side", key="compare_photos", use_container_width=True):
+            show_photo_comparison(capture_photo, bphoto, best["salamander_id"])
+    else:
+        cc[2].button("Compare photos side by side", key="compare_photos",
+                     disabled=True, use_container_width=True)
+        cc[2].caption("A capture photo and a closest-match photo are both needed to compare.")
     st.caption("The matcher ranks animals by body measurements only. The back-pattern photo is the reliable way to "
                "confirm identity, so the final call is yours.")
     st.write("")
